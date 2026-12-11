@@ -62,6 +62,7 @@ jobs:
               opam install . --deps-only --with-test -y
               opam exec -- dune build --profile static
               cp _build/default/bin/bin.exe ppx-linux-${{ matrix.arch }}.exe
+              strip ppx-linux-${{ matrix.arch }}.exe
               chmod 755 ppx-linux-${{ matrix.arch }}.exe
             '
 
@@ -111,10 +112,12 @@ jobs:
         run: opam install . --deps-only --with-test
 
       - name: Build
-        run: opam exec -- dune build
+        run: opam exec -- dune build --release
 
       - name: Copy built PPX file
-        run: cp ./_build/default/bin/bin.exe ppx-osx-${{ matrix.arch }}.exe
+        run: |
+          cp ./_build/default/bin/bin.exe ppx-osx-${{ matrix.arch }}.exe
+          strip ppx-osx-${{ matrix.arch }}.exe
 
       - name: Verify binary architecture
         run: |
@@ -150,7 +153,7 @@ jobs:
         run: opam install . --deps-only --with-test
 
       - name: Build
-        run: opam exec -- dune build
+        run: opam exec -- dune build --release
 
       - name: Copy built PPX file
         run: cp ./_build/default/bin/bin.exe ppx-windows.exe

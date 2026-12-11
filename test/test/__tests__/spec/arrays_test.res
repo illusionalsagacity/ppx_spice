@@ -128,3 +128,34 @@ zoraBlock("single element array", t => {
   let decoded = json->Arrays.stringArray_decode
   t->testEqual("decode single element array", decoded, Ok(data))
 })
+
+zoraBlock("array decode error cases", t => {
+  t->testEqual(
+    "string array invalid element error path",
+    JSON.Array([JSON.String("ok"), JSON.Number(2.0)])->Arrays.stringArray_decode,
+    Error({path: "[1]", message: "Not a string", value: JSON.Number(2.0)}),
+  )
+  t->testEqual(
+    "int array non-integer float error path",
+    JSON.Array([JSON.Number(1.0), JSON.Number(1.5)])->Arrays.intArray_decode,
+    Error({path: "[1]", message: "Not an integer", value: JSON.Number(1.5)}),
+  )
+  t->testEqual(
+    "float array invalid element error path",
+    JSON.Array([JSON.Boolean(true)])->Arrays.floatArray_decode,
+    Error({path: "[0]", message: "Not a number", value: JSON.Boolean(true)}),
+  )
+  t->testEqual(
+    "bool array invalid element error path",
+    JSON.Array([JSON.String("true")])->Arrays.boolArray_decode,
+    Error({path: "[0]", message: "Not a boolean", value: JSON.String("true")}),
+  )
+  t->testEqual(
+    "record array nested error path",
+    JSON.Array([
+      JSON.Object(dict{"id": JSON.Number(1.0), "name": JSON.String("ok")}),
+      JSON.Object(dict{"id": JSON.Number(2.0), "name": JSON.Number(9.0)}),
+    ])->Arrays.recordArray_decode,
+    Error({path: "[1].name", message: "Not a string", value: JSON.Number(9.0)}),
+  )
+})

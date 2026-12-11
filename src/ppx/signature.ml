@@ -1,6 +1,13 @@
-open Ppxlib
+open Ast_406
+open Asttypes
 open Parsetree
+open Ast_helper
 open Utils
+
+let lid_result = mknoloc (Longident.Lident "result")
+
+let make_result_type value_type =
+  Typ.constr lid_result [ value_type; ctyp_decode_error ]
 
 (** For parameterized types, generate a function type that takes all type
     parameter codecs at once and returns the final encoder.
@@ -15,16 +22,13 @@ let add_encoder_params param_names result_type =
         List.fold_right
           (fun name (count, acc) ->
             let param_type =
-              [%type: [%t Ast_helper.Typ.var name] -> JSON.t]
+              Typ.arrow Nolabel (Typ.var name) ctyp_json_t
               |> Utils.ctyp_arrow ~arity:1
             in
-            (count + 1, [%type: [%t param_type] -> [%t acc]]))
+            (count + 1, Typ.arrow Nolabel param_type acc))
           param_names (0, result_type)
       in
       Utils.ctyp_arrow ~arity:num_params params_arrow
-
-let make_result_type value_type =
-  [%type: ([%t value_type], Spice.decodeError) result]
 
 (** For parameterized types, generate a function type that takes all type
     parameter codecs at once and returns the final decoder.
@@ -40,63 +44,41 @@ let add_decoder_params param_names result_type =
         List.fold_right
           (fun name (count, acc) ->
             let param_type =
-              [%type: JSON.t -> [%t make_result_type (Ast_helper.Typ.var name)]]
+              Typ.arrow Nolabel ctyp_json_t (make_result_type (Typ.var name))
               |> Utils.ctyp_arrow ~arity:1
             in
-            (count + 1, [%type: [%t param_type] -> [%t acc]]))
+            (count + 1, Typ.arrow Nolabel param_type acc))
           param_names (0, result_type)
       in
       Utils.ctyp_arrow ~arity:num_params params_arrow
 
 let generate_sig_decls { do_encode; do_decode } type_name param_names =
-  let encoder_pat = type_name ^ Utils.encoder_func_suffix in
-  let decoder_pat = type_name ^ Utils.decoder_func_suffix in
   let value_type =
-    param_names
-    |> List.map Ast_helper.Typ.var
-    |> Ast_helper.Typ.constr (lid type_name)
-  in
-
-  let decls = [] in
-
-  let decls =
-    match do_encode with
-    | true ->
-        decls
-        @ [
-            [%type: [%t value_type] -> JSON.t] |> Utils.ctyp_arrow ~arity:1
-            |> add_encoder_params param_names
-            |> Ast_helper.Val.mk (mknoloc encoder_pat)
-            |> Ast_helper.Sig.value;
-          ]
-    | false -> decls
+    param_names |> List.map Typ.var |> Typ.constr (lid type_name)
   in
   let decls =
-    match do_decode with
-    | true ->
-        decls
-        @ [
-            [%type: JSON.t -> [%t make_result_type value_type]]
-            |> Utils.ctyp_arrow ~arity:1
-            |> add_decoder_params param_names
-            |> Ast_helper.Val.mk (mknoloc decoder_pat)
-            |> Ast_helper.Sig.value;
-          ]
-    | false -> decls
+    if do_decode then
+      let decoder_name = type_name ^ decoder_func_suffix in
+      let typ =
+        Typ.arrow Nolabel ctyp_json_t (make_result_type value_type)
+        |> Utils.ctyp_arrow ~arity:1
+        |> add_decoder_params param_names
+      in
+      [ Sig.value (Val.mk (mknoloc decoder_name) typ) ]
+    else []
   in
+  if do_encode then
+    let encoder_name = type_name ^ encoder_func_suffix in
+    let typ =
+      Typ.arrow Nolabel value_type ctyp_json_t
+      |> Utils.ctyp_arrow ~arity:1
+      |> add_encoder_params param_names
+    in
+    Sig.value (Val.mk (mknoloc encoder_name) typ) :: decls
+  else decls
 
-  decls
-
-let map_type_decl decl =
-  let {
-    ptype_attributes;
-    ptype_name = { txt = type_name };
-    ptype_params;
-    ptype_loc;
-  } =
-    decl
-  in
-
+let map_type_decl
+    { ptype_attributes; ptype_name = { txt = type_name; _ }; ptype_params; ptype_loc; _ } =
   match get_generator_settings_from_attributes ptype_attributes with
   | Error s -> fail ptype_loc s
   | Ok None -> []
@@ -104,11 +86,4 @@ let map_type_decl decl =
       generate_sig_decls generator_settings type_name
         (get_param_names ptype_params)
 
-let map_signature_item mapper ({ psig_desc } as signature_item) =
-  match psig_desc with
-  | Psig_type (_, decls) ->
-      let generated_sig_items =
-        decls |> List.map map_type_decl |> List.concat
-      in
-      mapper#signature_item signature_item :: generated_sig_items
-  | _ -> [ mapper#signature_item signature_item ]
+let map_type_decls decls = List.concat_map map_type_decl decls

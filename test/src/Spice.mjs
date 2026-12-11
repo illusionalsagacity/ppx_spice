@@ -2,12 +2,13 @@
 
 import * as Stdlib_Dict from "@rescript/runtime/lib/es6/Stdlib_Dict.js";
 import * as Stdlib_List from "@rescript/runtime/lib/es6/Stdlib_List.js";
-import * as Stdlib_Math from "@rescript/runtime/lib/es6/Stdlib_Math.js";
 import * as Spice_Codecs from "./Spice_Codecs.mjs";
-import * as Stdlib_Array from "@rescript/runtime/lib/es6/Stdlib_Array.js";
 import * as Stdlib_BigInt from "@rescript/runtime/lib/es6/Stdlib_BigInt.js";
-import * as Stdlib_Result from "@rescript/runtime/lib/es6/Stdlib_Result.js";
 import * as Primitive_option from "@rescript/runtime/lib/es6/Primitive_option.js";
+
+function copyDict(dict) {
+  return Object.assign({}, dict);
+}
 
 function error(path, message, value) {
   let path$1 = path !== undefined ? path : "";
@@ -18,6 +19,17 @@ function error(path, message, value) {
       message: message,
       value: value
     }
+  };
+}
+
+function jsonToJson(v) {
+  return v;
+}
+
+function jsonFromJson(v) {
+  return {
+    TAG: "Ok",
+    _0: v
   };
 }
 
@@ -48,28 +60,28 @@ function intToJson(i) {
 }
 
 function intFromJson(j) {
-  if (typeof j === "number") {
-    if (Math.floor(j) === j) {
-      return {
-        TAG: "Ok",
-        _0: Stdlib_Math.Int.floor(j)
-      };
-    } else {
-      return {
-        TAG: "Error",
-        _0: {
-          path: "",
-          message: "Not an integer",
-          value: j
-        }
-      };
-    }
-  } else {
+  if (typeof j !== "number") {
     return {
       TAG: "Error",
       _0: {
         path: "",
         message: "Not a number",
+        value: j
+      }
+    };
+  }
+  let i = j | 0;
+  if (i === j) {
+    return {
+      TAG: "Ok",
+      _0: i
+    };
+  } else {
+    return {
+      TAG: "Error",
+      _0: {
+        path: "",
+        message: "Not an integer",
         value: j
       }
     };
@@ -118,26 +130,15 @@ function floatFromJson(j) {
 }
 
 function boolToJson(v) {
-  if (v) {
-    return true;
-  } else {
-    return false;
-  }
+  return v;
 }
 
 function boolFromJson(j) {
   if (typeof j === "boolean") {
-    if (j) {
-      return {
-        TAG: "Ok",
-        _0: true
-      };
-    } else {
-      return {
-        TAG: "Ok",
-        _0: false
-      };
-    }
+    return {
+      TAG: "Ok",
+      _0: j
+    };
   } else {
     return {
       TAG: "Error",
@@ -165,35 +166,28 @@ function arrayToJson(encoder, arr) {
   return arr.map(encoder);
 }
 
+function stringArrayToJson(arr) {
+  return arr.slice();
+}
+
+function intArrayToJson(arr) {
+  return arr.slice();
+}
+
+function floatArrayToJson(arr) {
+  return arr.slice();
+}
+
+function boolArrayToJson(arr) {
+  return arr.slice();
+}
+
+function jsonArrayToJson(arr) {
+  return arr.slice();
+}
+
 function arrayFromJson(decoder, json) {
-  if (Array.isArray(json)) {
-    return Stdlib_Array.reduceWithIndex(json, {
-      TAG: "Ok",
-      _0: []
-    }, (acc, jsonI, i) => {
-      let match = decoder(jsonI);
-      if (acc.TAG !== "Ok") {
-        return acc;
-      }
-      let prev = acc._0;
-      if (match.TAG === "Ok") {
-        prev.push(match._0);
-        return {
-          TAG: "Ok",
-          _0: prev
-        };
-      }
-      let error = match._0;
-      return {
-        TAG: "Error",
-        _0: {
-          path: "[" + (i.toString() + ("]" + error.path)),
-          message: error.message,
-          value: error.value
-        }
-      };
-    });
-  } else {
+  if (!Array.isArray(json)) {
     return {
       TAG: "Error",
       _0: {
@@ -203,27 +197,273 @@ function arrayFromJson(decoder, json) {
       }
     };
   }
+  let len = json.length;
+  let out = new Array(len);
+  let i = 0;
+  let err;
+  while (i < len) {
+    let idx = i;
+    let v = decoder(json[idx]);
+    if (v.TAG === "Ok") {
+      out[idx] = v._0;
+      i = idx + 1 | 0;
+    } else {
+      let e = v._0;
+      err = {
+        path: "[" + idx.toString() + "]" + e.path,
+        message: e.message,
+        value: e.value
+      };
+      i = len;
+    }
+  };
+  let e$1 = err;
+  if (e$1 !== undefined) {
+    return {
+      TAG: "Error",
+      _0: e$1
+    };
+  } else {
+    return {
+      TAG: "Ok",
+      _0: out
+    };
+  }
+}
+
+function stringArrayFromJson(json) {
+  if (!Array.isArray(json)) {
+    return {
+      TAG: "Error",
+      _0: {
+        path: "",
+        message: "Not an array",
+        value: json
+      }
+    };
+  }
+  let len = json.length;
+  let i = 0;
+  let err;
+  while (i < len) {
+    let idx = i;
+    let el = json[idx];
+    let exit = 0;
+    if (typeof el === "string") {
+      i = idx + 1 | 0;
+    } else {
+      exit = 1;
+    }
+    if (exit === 1) {
+      err = {
+        path: "[" + idx.toString() + "]",
+        message: "Not a string",
+        value: el
+      };
+      i = len;
+    }
+  };
+  let e = err;
+  if (e !== undefined) {
+    return {
+      TAG: "Error",
+      _0: e
+    };
+  } else {
+    return {
+      TAG: "Ok",
+      _0: json.slice()
+    };
+  }
+}
+
+function intArrayFromJson(json) {
+  if (!Array.isArray(json)) {
+    return {
+      TAG: "Error",
+      _0: {
+        path: "",
+        message: "Not an array",
+        value: json
+      }
+    };
+  }
+  let len = json.length;
+  let i = 0;
+  let err;
+  while (i < len) {
+    let idx = i;
+    let el = json[idx];
+    let exit = 0;
+    if (typeof el === "number") {
+      let n = el | 0;
+      if (n === el) {
+        i = idx + 1 | 0;
+      } else {
+        err = {
+          path: "[" + idx.toString() + "]",
+          message: "Not an integer",
+          value: el
+        };
+        i = len;
+      }
+    } else {
+      exit = 1;
+    }
+    if (exit === 1) {
+      err = {
+        path: "[" + idx.toString() + "]",
+        message: "Not a number",
+        value: el
+      };
+      i = len;
+    }
+  };
+  let e = err;
+  if (e !== undefined) {
+    return {
+      TAG: "Error",
+      _0: e
+    };
+  } else {
+    return {
+      TAG: "Ok",
+      _0: json.slice()
+    };
+  }
+}
+
+function floatArrayFromJson(json) {
+  if (!Array.isArray(json)) {
+    return {
+      TAG: "Error",
+      _0: {
+        path: "",
+        message: "Not an array",
+        value: json
+      }
+    };
+  }
+  let len = json.length;
+  let i = 0;
+  let err;
+  while (i < len) {
+    let idx = i;
+    let el = json[idx];
+    let exit = 0;
+    if (typeof el === "number") {
+      i = idx + 1 | 0;
+    } else {
+      exit = 1;
+    }
+    if (exit === 1) {
+      err = {
+        path: "[" + idx.toString() + "]",
+        message: "Not a number",
+        value: el
+      };
+      i = len;
+    }
+  };
+  let e = err;
+  if (e !== undefined) {
+    return {
+      TAG: "Error",
+      _0: e
+    };
+  } else {
+    return {
+      TAG: "Ok",
+      _0: json.slice()
+    };
+  }
+}
+
+function boolArrayFromJson(json) {
+  if (!Array.isArray(json)) {
+    return {
+      TAG: "Error",
+      _0: {
+        path: "",
+        message: "Not an array",
+        value: json
+      }
+    };
+  }
+  let len = json.length;
+  let i = 0;
+  let err;
+  while (i < len) {
+    let idx = i;
+    let el = json[idx];
+    let exit = 0;
+    if (typeof el === "boolean") {
+      i = idx + 1 | 0;
+    } else {
+      exit = 1;
+    }
+    if (exit === 1) {
+      err = {
+        path: "[" + idx.toString() + "]",
+        message: "Not a boolean",
+        value: el
+      };
+      i = len;
+    }
+  };
+  let e = err;
+  if (e !== undefined) {
+    return {
+      TAG: "Error",
+      _0: e
+    };
+  } else {
+    return {
+      TAG: "Ok",
+      _0: json.slice()
+    };
+  }
 }
 
 function listToJson(encoder, list) {
-  let arr = Stdlib_List.toArray(list);
-  return arr.map(encoder);
+  let out = [];
+  let curr = list;
+  while (curr !== /* [] */0) {
+    let match = curr;
+    if (match !== 0) {
+      out.push(encoder(match.hd));
+      curr = match.tl;
+    }
+  };
+  return out;
 }
 
 function listFromJson(decoder, json) {
-  return Stdlib_Result.map(arrayFromJson(decoder, json), Stdlib_List.fromArray);
+  let arr = arrayFromJson(decoder, json);
+  if (arr.TAG === "Ok") {
+    return {
+      TAG: "Ok",
+      _0: Stdlib_List.fromArray(arr._0)
+    };
+  } else {
+    return arr;
+  }
 }
 
 function filterOptional(arr) {
-  return Stdlib_Array.filterMap(arr, param => {
-    let v = param[1];
+  let len = arr.length;
+  let out = [];
+  for (let i = 0; i < len; ++i) {
+    let match = arr[i];
+    let v = match[1];
     if (v !== undefined) {
-      return [
-        param[0],
+      out.push([
+        match[0],
         Primitive_option.valFromOption(v)
-      ];
+      ]);
     }
-  });
+  }
+  return out;
 }
 
 function optionToJson(encoder, opt) {
@@ -238,8 +478,15 @@ function optionFromJson(decoder, json) {
       TAG: "Ok",
       _0: undefined
     };
+  }
+  let v = decoder(json);
+  if (v.TAG === "Ok") {
+    return {
+      TAG: "Ok",
+      _0: Primitive_option.some(v._0)
+    };
   } else {
-    return Stdlib_Result.map(decoder(json), v => Primitive_option.some(v));
+    return v;
   }
 }
 
@@ -258,7 +505,7 @@ function nullFromJson(decoder, json) {
       _0: null
     };
   } else {
-    return Stdlib_Result.map(decoder(json), v => (v));
+    return decoder(json);
   }
 }
 
@@ -298,16 +545,21 @@ function resultFromJson(okDecoder, errorDecoder, json) {
           }
         };
       } else {
-        return {
-          TAG: "Error",
-          _0: v._0
-        };
+        return v;
       }
     case "Ok" :
-      return Stdlib_Result.map(okDecoder(payload), v => ({
-        TAG: "Ok",
-        _0: v
-      }));
+      let v$1 = okDecoder(payload);
+      if (v$1.TAG === "Ok") {
+        return {
+          TAG: "Ok",
+          _0: {
+            TAG: "Ok",
+            _0: v$1._0
+          }
+        };
+      } else {
+        return v$1;
+      }
     default:
       return error(undefined, "Expected either \"Ok\" or \"Error\"", variantConstructorId);
   }
@@ -317,36 +569,28 @@ function dictToJson(encoder, dict) {
   return Stdlib_Dict.mapValues(dict, encoder);
 }
 
+function stringDictToJson(dict) {
+  return Object.assign({}, dict);
+}
+
+function intDictToJson(dict) {
+  return Object.assign({}, dict);
+}
+
+function floatDictToJson(dict) {
+  return Object.assign({}, dict);
+}
+
+function boolDictToJson(dict) {
+  return Object.assign({}, dict);
+}
+
+function jsonDictToJson(dict) {
+  return Object.assign({}, dict);
+}
+
 function dictFromJson(decoder, json) {
-  if (typeof json === "object" && json !== null && !Array.isArray(json)) {
-    return Stdlib_Array.reduce(Object.entries(json), {
-      TAG: "Ok",
-      _0: {}
-    }, (acc, param) => {
-      let key = param[0];
-      let match = decoder(param[1]);
-      if (acc.TAG !== "Ok") {
-        return acc;
-      }
-      let prev = acc._0;
-      if (match.TAG === "Ok") {
-        prev[key] = match._0;
-        return {
-          TAG: "Ok",
-          _0: prev
-        };
-      }
-      let error = match._0;
-      return {
-        TAG: "Error",
-        _0: {
-          path: "." + (key + error.path),
-          message: error.message,
-          value: error.value
-        }
-      };
-    });
-  } else {
+  if (typeof json !== "object" || json === null || Array.isArray(json)) {
     return {
       TAG: "Error",
       _0: {
@@ -354,6 +598,242 @@ function dictFromJson(decoder, json) {
         message: "Not a dict",
         value: json
       }
+    };
+  }
+  let keys = Object.keys(json);
+  let len = keys.length;
+  let out = {};
+  let i = 0;
+  let err;
+  while (i < len) {
+    let idx = i;
+    let key = keys[idx];
+    let v = decoder(json[key]);
+    if (v.TAG === "Ok") {
+      out[key] = v._0;
+      i = idx + 1 | 0;
+    } else {
+      let e = v._0;
+      err = {
+        path: "." + key + e.path,
+        message: e.message,
+        value: e.value
+      };
+      i = len;
+    }
+  };
+  let e$1 = err;
+  if (e$1 !== undefined) {
+    return {
+      TAG: "Error",
+      _0: e$1
+    };
+  } else {
+    return {
+      TAG: "Ok",
+      _0: out
+    };
+  }
+}
+
+function stringDictFromJson(json) {
+  if (typeof json !== "object" || json === null || Array.isArray(json)) {
+    return {
+      TAG: "Error",
+      _0: {
+        path: "",
+        message: "Not a dict",
+        value: json
+      }
+    };
+  }
+  let keys = Object.keys(json);
+  let len = keys.length;
+  let i = 0;
+  let err;
+  while (i < len) {
+    let idx = i;
+    let key = keys[idx];
+    let el = json[key];
+    let exit = 0;
+    if (typeof el === "string") {
+      i = idx + 1 | 0;
+    } else {
+      exit = 1;
+    }
+    if (exit === 1) {
+      err = {
+        path: "." + key,
+        message: "Not a string",
+        value: el
+      };
+      i = len;
+    }
+  };
+  let e = err;
+  if (e !== undefined) {
+    return {
+      TAG: "Error",
+      _0: e
+    };
+  } else {
+    return {
+      TAG: "Ok",
+      _0: Object.assign({}, json)
+    };
+  }
+}
+
+function intDictFromJson(json) {
+  if (typeof json !== "object" || json === null || Array.isArray(json)) {
+    return {
+      TAG: "Error",
+      _0: {
+        path: "",
+        message: "Not a dict",
+        value: json
+      }
+    };
+  }
+  let keys = Object.keys(json);
+  let len = keys.length;
+  let i = 0;
+  let err;
+  while (i < len) {
+    let idx = i;
+    let key = keys[idx];
+    let el = json[key];
+    let exit = 0;
+    if (typeof el === "number") {
+      let n = el | 0;
+      if (n === el) {
+        i = idx + 1 | 0;
+      } else {
+        err = {
+          path: "." + key,
+          message: "Not an integer",
+          value: el
+        };
+        i = len;
+      }
+    } else {
+      exit = 1;
+    }
+    if (exit === 1) {
+      err = {
+        path: "." + key,
+        message: "Not a number",
+        value: el
+      };
+      i = len;
+    }
+  };
+  let e = err;
+  if (e !== undefined) {
+    return {
+      TAG: "Error",
+      _0: e
+    };
+  } else {
+    return {
+      TAG: "Ok",
+      _0: Object.assign({}, json)
+    };
+  }
+}
+
+function floatDictFromJson(json) {
+  if (typeof json !== "object" || json === null || Array.isArray(json)) {
+    return {
+      TAG: "Error",
+      _0: {
+        path: "",
+        message: "Not a dict",
+        value: json
+      }
+    };
+  }
+  let keys = Object.keys(json);
+  let len = keys.length;
+  let i = 0;
+  let err;
+  while (i < len) {
+    let idx = i;
+    let key = keys[idx];
+    let el = json[key];
+    let exit = 0;
+    if (typeof el === "number") {
+      i = idx + 1 | 0;
+    } else {
+      exit = 1;
+    }
+    if (exit === 1) {
+      err = {
+        path: "." + key,
+        message: "Not a number",
+        value: el
+      };
+      i = len;
+    }
+  };
+  let e = err;
+  if (e !== undefined) {
+    return {
+      TAG: "Error",
+      _0: e
+    };
+  } else {
+    return {
+      TAG: "Ok",
+      _0: Object.assign({}, json)
+    };
+  }
+}
+
+function boolDictFromJson(json) {
+  if (typeof json !== "object" || json === null || Array.isArray(json)) {
+    return {
+      TAG: "Error",
+      _0: {
+        path: "",
+        message: "Not a dict",
+        value: json
+      }
+    };
+  }
+  let keys = Object.keys(json);
+  let len = keys.length;
+  let i = 0;
+  let err;
+  while (i < len) {
+    let idx = i;
+    let key = keys[idx];
+    let el = json[key];
+    let exit = 0;
+    if (typeof el === "boolean") {
+      i = idx + 1 | 0;
+    } else {
+      exit = 1;
+    }
+    if (exit === 1) {
+      err = {
+        path: "." + key,
+        message: "Not a boolean",
+        value: el
+      };
+      i = len;
+    }
+  };
+  let e = err;
+  if (e !== undefined) {
+    return {
+      TAG: "Error",
+      _0: e
+    };
+  } else {
+    return {
+      TAG: "Ok",
+      _0: Object.assign({}, json)
     };
   }
 }
@@ -421,7 +901,10 @@ let Codecs = {
 };
 
 export {
+  copyDict,
   error,
+  jsonToJson,
+  jsonFromJson,
   stringToJson,
   stringFromJson,
   intToJson,
@@ -435,7 +918,16 @@ export {
   unitToJson,
   unitFromJson,
   arrayToJson,
+  stringArrayToJson,
+  intArrayToJson,
+  floatArrayToJson,
+  boolArrayToJson,
+  jsonArrayToJson,
   arrayFromJson,
+  stringArrayFromJson,
+  intArrayFromJson,
+  floatArrayFromJson,
+  boolArrayFromJson,
   listToJson,
   listFromJson,
   filterOptional,
@@ -446,7 +938,16 @@ export {
   resultToJson,
   resultFromJson,
   dictToJson,
+  stringDictToJson,
+  intDictToJson,
+  floatDictToJson,
+  boolDictToJson,
+  jsonDictToJson,
   dictFromJson,
+  stringDictFromJson,
+  intDictFromJson,
+  floatDictFromJson,
+  boolDictFromJson,
   Codecs,
 }
 /* No side effect */

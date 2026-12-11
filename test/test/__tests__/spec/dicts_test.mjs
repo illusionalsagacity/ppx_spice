@@ -105,6 +105,44 @@ Zora.test("Dict.t<string>", t => {
   });
 });
 
+Zora.test("dict decode error cases", t => {
+  testEqual(t, "string dict invalid value error path", Dicts.stringDict_decode({
+    ok: "a",
+    bad: 1.0
+  }), {
+    TAG: "Error",
+    _0: {
+      path: ".bad",
+      message: "Not a string",
+      value: 1.0
+    }
+  });
+  testEqual(t, "int dict non-integer error path", Dicts.intDict_decode({
+    ok: 1.0,
+    bad: 2.5
+  }), {
+    TAG: "Error",
+    _0: {
+      path: ".bad",
+      message: "Not an integer",
+      value: 2.5
+    }
+  });
+  testEqual(t, "inner dict nested error path", Dicts.innerDict_decode({
+    first: {
+      id: 1.0,
+      name: false
+    }
+  }), {
+    TAG: "Error",
+    _0: {
+      path: ".first.name",
+      message: "Not a string",
+      value: false
+    }
+  });
+});
+
 export {
   testEqual,
 }

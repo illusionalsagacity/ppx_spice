@@ -6,3 +6,7 @@ include Records_test
 include Variants_test
 include Dicts_test
 include Results_test
+include Tuples_test
+include Custom_codecs_test
+include Edge_cases_test
+include Error_cases_test

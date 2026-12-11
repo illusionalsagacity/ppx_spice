@@ -9,6 +9,13 @@ type decoder<'a> = JSON.t => result<'a>
 type encoder<'a> = 'a => JSON.t
 type codec<'a> = (encoder<'a>, decoder<'a>)
 
+@new external makeUnsafeArray: int => array<'a> = "Array"
+@send external copyArray: array<'a> => array<'a> = "slice"
+@set_index external setArrayUnsafe: (array<'a>, int, 'a) => unit = ""
+@get_index external getDictUnsafe: (dict<'a>, string) => 'a = ""
+@val external assignDict: (dict<'a>, dict<'a>) => dict<'a> = "Object.assign"
+let copyDict = dict => assignDict(Dict.make(), dict)
+
 let error = (~path=?, message, value) => {
   let path = switch path {
   | None => ""
@@ -16,6 +23,9 @@ let error = (~path=?, message, value) => {
   }
   Error({path, message, value})
 }
+
+let jsonToJson = (v: JSON.t): JSON.t => v
+let jsonFromJson = (v: JSON.t) => Ok(v)
 
 let stringToJson = (s): JSON.t => JSON.String(s)
 let stringFromJson = j =>
@@ -28,10 +38,10 @@ let intToJson = (i): JSON.t => JSON.Number(Float.fromInt(i))
 let intFromJson = j =>
   switch (j: JSON.t) {
   | JSON.Number(f) =>
-    Math.floor(f) == f
-      ? Ok(Math.Int.floor(f))
+    let i = Int.fromFloat(f)
+    Float.fromInt(i) == f
+      ? Ok(i)
       : Error({path: "", message: "Not an integer", value: j})
-
   | _ => Error({path: "", message: "Not a number", value: j})
   }
 
@@ -41,7 +51,7 @@ let bigintFromJson = j =>
   switch (j: JSON.t) {
   | JSON.Number(n) =>
     switch BigInt.fromFloat(n) {
-    | Some(v) => v->Ok
+    | Some(v) => Ok(v)
     | None => error("Not a bigint", j)
     }
   | _ => error("Not a number", j)
@@ -54,15 +64,10 @@ let floatFromJson = j =>
   | _ => Error({path: "", message: "Not a number", value: j})
   }
 
-let boolToJson = (v): JSON.t =>
-  switch v {
-  | true => JSON.Boolean(true)
-  | false => JSON.Boolean(false)
-  }
+let boolToJson = (v): JSON.t => JSON.Boolean(v)
 let boolFromJson = j =>
   switch (j: JSON.t) {
-  | JSON.Boolean(true) => Ok(true)
-  | JSON.Boolean(false) => Ok(false)
+  | JSON.Boolean(b) => Ok(b)
   | _ => Error({path: "", message: "Not a boolean", value: j})
   }
 
@@ -71,37 +76,188 @@ let unitFromJson = _ => Ok()
 
 let arrayToJson = (encoder, arr): JSON.t => JSON.Array(Array.map(arr, encoder))
 
+let stringArrayToJson = (arr: array<string>): JSON.t => JSON.Array(Obj.magic(copyArray(arr)))
+let intArrayToJson = (arr: array<int>): JSON.t => JSON.Array(Obj.magic(copyArray(arr)))
+let floatArrayToJson = (arr: array<float>): JSON.t => JSON.Array(Obj.magic(copyArray(arr)))
+let boolArrayToJson = (arr: array<bool>): JSON.t => JSON.Array(Obj.magic(copyArray(arr)))
+let jsonArrayToJson = (arr: array<JSON.t>): JSON.t => JSON.Array(copyArray(arr))
+
 let arrayFromJson = (decoder, json) =>
   switch (json: JSON.t) {
   | JSON.Array(arr) =>
-    Array.reduceWithIndex(arr, Ok([]), (acc, jsonI, i) =>
-      switch (acc, decoder(jsonI)) {
-      | (Error(_), _) => acc
-
-      | (_, Error({path} as error)) =>
-        Error({...error, path: "[" ++ (Int.toString(i) ++ ("]" ++ path))})
-
-      | (Ok(prev), Ok(newVal)) => {
-          Array.push(prev, newVal)
-          Ok(prev)
-        }
+    let len = Array.length(arr)
+    let out = makeUnsafeArray(len)
+    let i = ref(0)
+    let err = ref(None)
+    while i.contents < len {
+      let idx = i.contents
+      switch decoder(Array.getUnsafe(arr, idx)) {
+      | Ok(v) =>
+        setArrayUnsafe(out, idx, v)
+        i.contents = idx + 1
+      | Error({path} as e) =>
+        err.contents = Some({...e, path: "[" ++ Int.toString(idx) ++ "]" ++ path})
+        i.contents = len
       }
-    )
-
+    }
+    switch err.contents {
+    | None => Ok(out)
+    | Some(e) => Error(e)
+    }
   | _ => Error({path: "", message: "Not an array", value: json})
   }
 
-let listToJson = (encoder, list) => arrayToJson(encoder, List.toArray(list))
-
-let listFromJson = (decoder, json) => Result.map(arrayFromJson(decoder, json), List.fromArray)
-
-let filterOptional = arr =>
-  Array.filterMap(arr, ((k, v)) =>
-    switch v {
-    | Some(v) => Some(k, v)
-    | None => None
+let stringArrayFromJson = (json): result<array<string>> =>
+  switch (json: JSON.t) {
+  | JSON.Array(arr) =>
+    let len = Array.length(arr)
+    let i = ref(0)
+    let err = ref(None)
+    while i.contents < len {
+      let idx = i.contents
+      let el = Array.getUnsafe(arr, idx)
+      switch el {
+      | JSON.String(_) => i.contents = idx + 1
+      | _ =>
+        err.contents = Some({
+          path: "[" ++ Int.toString(idx) ++ "]",
+          message: "Not a string",
+          value: el,
+        })
+        i.contents = len
+      }
     }
-  )
+    switch err.contents {
+    | None => Ok(Obj.magic(copyArray(arr)))
+    | Some(e) => Error(e)
+    }
+  | _ => Error({path: "", message: "Not an array", value: json})
+  }
+
+let intArrayFromJson = (json): result<array<int>> =>
+  switch (json: JSON.t) {
+  | JSON.Array(arr) =>
+    let len = Array.length(arr)
+    let i = ref(0)
+    let err = ref(None)
+    while i.contents < len {
+      let idx = i.contents
+      let el = Array.getUnsafe(arr, idx)
+      switch el {
+      | JSON.Number(f) =>
+        let n = Int.fromFloat(f)
+        if Float.fromInt(n) == f {
+          i.contents = idx + 1
+        } else {
+          err.contents = Some({
+            path: "[" ++ Int.toString(idx) ++ "]",
+            message: "Not an integer",
+            value: el,
+          })
+          i.contents = len
+        }
+      | _ =>
+        err.contents = Some({
+          path: "[" ++ Int.toString(idx) ++ "]",
+          message: "Not a number",
+          value: el,
+        })
+        i.contents = len
+      }
+    }
+    switch err.contents {
+    | None => Ok(Obj.magic(copyArray(arr)))
+    | Some(e) => Error(e)
+    }
+  | _ => Error({path: "", message: "Not an array", value: json})
+  }
+
+let floatArrayFromJson = (json): result<array<float>> =>
+  switch (json: JSON.t) {
+  | JSON.Array(arr) =>
+    let len = Array.length(arr)
+    let i = ref(0)
+    let err = ref(None)
+    while i.contents < len {
+      let idx = i.contents
+      let el = Array.getUnsafe(arr, idx)
+      switch el {
+      | JSON.Number(_) => i.contents = idx + 1
+      | _ =>
+        err.contents = Some({
+          path: "[" ++ Int.toString(idx) ++ "]",
+          message: "Not a number",
+          value: el,
+        })
+        i.contents = len
+      }
+    }
+    switch err.contents {
+    | None => Ok(Obj.magic(copyArray(arr)))
+    | Some(e) => Error(e)
+    }
+  | _ => Error({path: "", message: "Not an array", value: json})
+  }
+
+let boolArrayFromJson = (json): result<array<bool>> =>
+  switch (json: JSON.t) {
+  | JSON.Array(arr) =>
+    let len = Array.length(arr)
+    let i = ref(0)
+    let err = ref(None)
+    while i.contents < len {
+      let idx = i.contents
+      let el = Array.getUnsafe(arr, idx)
+      switch el {
+      | JSON.Boolean(_) => i.contents = idx + 1
+      | _ =>
+        err.contents = Some({
+          path: "[" ++ Int.toString(idx) ++ "]",
+          message: "Not a boolean",
+          value: el,
+        })
+        i.contents = len
+      }
+    }
+    switch err.contents {
+    | None => Ok(Obj.magic(copyArray(arr)))
+    | Some(e) => Error(e)
+    }
+  | _ => Error({path: "", message: "Not an array", value: json})
+  }
+
+let listToJson = (encoder, list): JSON.t => {
+  let out = []
+  let curr = ref(list)
+  while curr.contents != list{} {
+    switch curr.contents {
+    | list{hd, ...tl} =>
+      Array.push(out, encoder(hd))
+      curr.contents = tl
+    | list{} => ()
+    }
+  }
+  JSON.Array(out)
+}
+
+let listFromJson = (decoder, json) =>
+  switch arrayFromJson(decoder, json) {
+  | Ok(arr) => Ok(List.fromArray(arr))
+  | Error(_) as err => err
+  }
+
+let filterOptional = arr => {
+  let len = Array.length(arr)
+  let out = []
+  for i in 0 to len - 1 {
+    let (k, v) = Array.getUnsafe(arr, i)
+    switch v {
+    | Some(val) => Array.push(out, (k, val))
+    | None => ()
+    }
+  }
+  out
+}
 
 let optionToJson = (encoder, opt): option<JSON.t> =>
   switch opt {
@@ -112,7 +268,11 @@ let optionToJson = (encoder, opt): option<JSON.t> =>
 let optionFromJson = (decoder, json) =>
   switch (json: JSON.t) {
   | JSON.Null => Ok(None)
-  | _ => Result.map(decoder(json), v => Some(v))
+  | _ =>
+    switch decoder(json) {
+    | Ok(v) => Ok(Some(v))
+    | Error(_) as err => err
+    }
   }
 
 let nullToJson = (encoder, opt): JSON.t =>
@@ -124,7 +284,7 @@ let nullToJson = (encoder, opt): JSON.t =>
 let nullFromJson = (decoder, json) =>
   switch (json: JSON.t) {
   | JSON.Null => Ok(Null.Null)
-  | _ => Result.map(decoder(json), v => Null.Value(v))
+  | _ => (Obj.magic(decoder(json)): result<Null.t<'a>>)
   }
 
 let resultToJson = (okEncoder, errorEncoder, result): JSON.t => JSON.Array(
@@ -138,12 +298,16 @@ let resultFromJson = (okDecoder, errorDecoder, json) =>
   switch (json: JSON.t) {
   | JSON.Array([variantConstructorId, payload]) =>
     switch variantConstructorId {
-    | JSON.String("Ok") => okDecoder(payload)->Result.map(v => Ok(v))
+    | JSON.String("Ok") =>
+      switch okDecoder(payload) {
+      | Ok(v) => Ok(Ok(v))
+      | Error(_) as err => err
+      }
 
     | JSON.String("Error") =>
       switch errorDecoder(payload) {
       | Ok(v) => Ok(Error(v))
-      | Error(e) => Error(e)
+      | Error(_) as err => err
       }
 
     | JSON.String(_) => error("Expected either \"Ok\" or \"Error\"", variantConstructorId)
@@ -155,22 +319,143 @@ let resultFromJson = (okDecoder, errorDecoder, json) =>
 
 let dictToJson = (encoder, dict): JSON.t => JSON.Object(Dict.mapValues(dict, encoder))
 
+let stringDictToJson = (dict: dict<string>): JSON.t => JSON.Object(Obj.magic(copyDict(dict)))
+let intDictToJson = (dict: dict<int>): JSON.t => JSON.Object(Obj.magic(copyDict(dict)))
+let floatDictToJson = (dict: dict<float>): JSON.t => JSON.Object(Obj.magic(copyDict(dict)))
+let boolDictToJson = (dict: dict<bool>): JSON.t => JSON.Object(Obj.magic(copyDict(dict)))
+let jsonDictToJson = (dict: dict<JSON.t>): JSON.t => JSON.Object(copyDict(dict))
+
 let dictFromJson = (decoder, json) =>
   switch (json: JSON.t) {
   | JSON.Object(dict) =>
-    dict
-    ->Dict.toArray
-    ->Array.reduce(Ok(Dict.make()), (acc, (key, value)) =>
-      switch (acc, decoder(value)) {
-      | (Error(_), _) => acc
-
-      | (_, Error({path} as error)) => Error({...error, path: "." ++ (key ++ path)})
-
-      | (Ok(prev), Ok(newVal)) =>
-        let () = prev->Dict.set(key, newVal)
-        Ok(prev)
+    let keys = Dict.keysToArray(dict)
+    let len = Array.length(keys)
+    let out = Dict.make()
+    let i = ref(0)
+    let err = ref(None)
+    while i.contents < len {
+      let idx = i.contents
+      let key = Array.getUnsafe(keys, idx)
+      switch decoder(getDictUnsafe(dict, key)) {
+      | Ok(v) =>
+        Dict.set(out, key, v)
+        i.contents = idx + 1
+      | Error({path} as e) =>
+        err.contents = Some({...e, path: "." ++ key ++ path})
+        i.contents = len
       }
-    )
+    }
+    switch err.contents {
+    | None => Ok(out)
+    | Some(e) => Error(e)
+    }
+  | _ => Error({path: "", message: "Not a dict", value: json})
+  }
+
+let stringDictFromJson = (json): result<dict<string>> =>
+  switch (json: JSON.t) {
+  | JSON.Object(dict) =>
+    let keys = Dict.keysToArray(dict)
+    let len = Array.length(keys)
+    let i = ref(0)
+    let err = ref(None)
+    while i.contents < len {
+      let idx = i.contents
+      let key = Array.getUnsafe(keys, idx)
+      let el = getDictUnsafe(dict, key)
+      switch el {
+      | JSON.String(_) => i.contents = idx + 1
+      | _ =>
+        err.contents = Some({path: "." ++ key, message: "Not a string", value: el})
+        i.contents = len
+      }
+    }
+    switch err.contents {
+    | None => Ok(Obj.magic(copyDict(dict)))
+    | Some(e) => Error(e)
+    }
+  | _ => Error({path: "", message: "Not a dict", value: json})
+  }
+
+let intDictFromJson = (json): result<dict<int>> =>
+  switch (json: JSON.t) {
+  | JSON.Object(dict) =>
+    let keys = Dict.keysToArray(dict)
+    let len = Array.length(keys)
+    let i = ref(0)
+    let err = ref(None)
+    while i.contents < len {
+      let idx = i.contents
+      let key = Array.getUnsafe(keys, idx)
+      let el = getDictUnsafe(dict, key)
+      switch el {
+      | JSON.Number(f) =>
+        let n = Int.fromFloat(f)
+        if Float.fromInt(n) == f {
+          i.contents = idx + 1
+        } else {
+          err.contents = Some({path: "." ++ key, message: "Not an integer", value: el})
+          i.contents = len
+        }
+      | _ =>
+        err.contents = Some({path: "." ++ key, message: "Not a number", value: el})
+        i.contents = len
+      }
+    }
+    switch err.contents {
+    | None => Ok(Obj.magic(copyDict(dict)))
+    | Some(e) => Error(e)
+    }
+  | _ => Error({path: "", message: "Not a dict", value: json})
+  }
+
+let floatDictFromJson = (json): result<dict<float>> =>
+  switch (json: JSON.t) {
+  | JSON.Object(dict) =>
+    let keys = Dict.keysToArray(dict)
+    let len = Array.length(keys)
+    let i = ref(0)
+    let err = ref(None)
+    while i.contents < len {
+      let idx = i.contents
+      let key = Array.getUnsafe(keys, idx)
+      let el = getDictUnsafe(dict, key)
+      switch el {
+      | JSON.Number(_) => i.contents = idx + 1
+      | _ =>
+        err.contents = Some({path: "." ++ key, message: "Not a number", value: el})
+        i.contents = len
+      }
+    }
+    switch err.contents {
+    | None => Ok(Obj.magic(copyDict(dict)))
+    | Some(e) => Error(e)
+    }
+  | _ => Error({path: "", message: "Not a dict", value: json})
+  }
+
+let boolDictFromJson = (json): result<dict<bool>> =>
+  switch (json: JSON.t) {
+  | JSON.Object(dict) =>
+    let keys = Dict.keysToArray(dict)
+    let len = Array.length(keys)
+    let i = ref(0)
+    let err = ref(None)
+    while i.contents < len {
+      let idx = i.contents
+      let key = Array.getUnsafe(keys, idx)
+      let el = getDictUnsafe(dict, key)
+      switch el {
+      | JSON.Boolean(_) => i.contents = idx + 1
+      | _ =>
+        err.contents = Some({path: "." ++ key, message: "Not a boolean", value: el})
+        i.contents = len
+      }
+    }
+    switch err.contents {
+    | None => Ok(Obj.magic(copyDict(dict)))
+    | Some(e) => Error(e)
+    }
   | _ => Error({path: "", message: "Not a dict", value: json})
   }
 

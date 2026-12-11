@@ -1,47 +1,51 @@
+open Ast_406
+open Asttypes
 open Parsetree
 open Ast_helper
 open Utils
-
-(* Polyvariants arguments are wrapped inside a Tuple, meaning that if there's only
-   one arg it's the coreType, but if there's more than one arg it's a tuple of one tuple with those args.
-   This function abstract this particuliarity from polyvariants (It's different from Variants). *)
 
 type parsed_field = {
   name : string;
   alias : expression;
   has_attr_as : bool;
-  row_field : Parsetree.row_field;
+  row_field : row_field;
 }
 
-let get_args_from_polyvars ~loc coreTypes =
-  match coreTypes with
+let exp_json_arr = Exp.ident (mknoloc (Longident.Lident "json_arr"))
+let pat_json_arr = Pat.var (mknoloc "json_arr")
+let exp_str_or_num = Exp.ident (mknoloc (Longident.Lident "str_or_num"))
+let pat_str_or_num = Pat.var (mknoloc "str_or_num")
+let pat_err_alias = Pat.mk (Ppat_alias (Pat.construct lid_error (Some pat_any), mknoloc "err"))
+let exp_err = Exp.ident (mknoloc (Longident.Lident "err"))
+
+let get_args_from_polyvars ~loc core_types =
+  match core_types with
   | [] -> []
-  | [ coreType ] -> (
-      match coreType.ptyp_desc with
-      (* If it's a tuple, return the args *)
-      | Ptyp_tuple coreTypes -> coreTypes
-      (* If it's any other coreType, return it *)
-      | _ -> [ coreType ])
+  | [ core_type ] -> (
+      match core_type.ptyp_desc with
+      | Ptyp_tuple core_types -> core_types
+      | _ -> [ core_type ])
   | _ ->
       fail loc
         "This error shoudn't happen, means that the AST of your polyvariant is \
          wrong"
 
-let generate_encoder_case generator_settings unboxed has_attr_as row =
-  let { name; alias = constructor_expr; row_field = { prf_desc } } = row in
-  match prf_desc with
-  | Rtag (_, _attributes, core_types) ->
+let generate_encoder_case unboxed has_attr_as
+    { name; alias = constructor_expr; row_field; _ } =
+  match row_field with
+  | Rtag ({ loc; _ }, _attributes, _, core_types) ->
       let json_expr =
         match constructor_expr with
-        | { pexp_desc = Pexp_constant const; pexp_loc } -> (
+        | { pexp_desc = Pexp_constant const; pexp_loc; _ } -> (
             match const with
-            | Pconst_string _ -> [%expr JSON.String [%e constructor_expr]]
-            | Pconst_float _ -> [%expr JSON.Number [%e constructor_expr]]
+            | Pconst_string _ ->
+                Exp.construct lid_json_string (Some constructor_expr)
+            | Pconst_float _ ->
+                Exp.construct lid_json_number (Some constructor_expr)
             | _ -> fail pexp_loc "cannot find a name??")
-        | { pexp_loc } -> fail pexp_loc "cannot find a name??"
+        | { pexp_loc; _ } -> fail pexp_loc "cannot find a name??"
       in
       let args = get_args_from_polyvars ~loc core_types in
-
       let lhs_vars =
         match args with
         | [] -> None
@@ -51,260 +55,222 @@ let generate_encoder_case generator_settings unboxed has_attr_as row =
             |> List.mapi (fun i _ ->
                    mkloc ("v" ^ string_of_int i) loc |> Pat.var)
             |> Pat.tuple
-            |> fun v -> Some v
+            |> Option.some
       in
-
-      let rhs_list =
-        args
-        |> List.map (Codecs.generate_codecs generator_settings)
-        |> List.map (fun (encoder, _) -> Option.get encoder)
-        |> List.mapi (fun i e ->
-               Exp.apply ~loc e
-                 [ (Asttypes.Nolabel, make_ident_expr ("v" ^ string_of_int i)) ])
-        |> List.append [ json_expr ]
+      let encode_arg loc arg v_ident =
+        match Codecs.classify_primitive arg with
+        | Some prim -> Codecs.inline_encode_expr prim v_ident
+        | None ->
+            let encoder, _ = Codecs.generate_codecs Utils.encode_only arg in
+            Exp.apply ~loc (Option.get encoder) [ (Nolabel, v_ident) ]
       in
-
-      {
-        pc_lhs = Pat.variant name lhs_vars;
-        pc_guard = None;
-        pc_rhs =
-          (if unboxed then List.tl rhs_list |> List.hd (* diff *)
-           else if has_attr_as then json_expr
-           else [%expr JSON.Array [%e rhs_list |> Exp.array]]);
-      }
-  (* We don't have enough information to generate a encoder *)
+      let rhs =
+        if unboxed then
+          match args with
+          | [ arg ] -> encode_arg loc arg (make_ident_expr "v0")
+          | _ -> fail loc "Expected exactly one type argument"
+        else if has_attr_as then json_expr
+        else
+          let arg_exprs =
+            List.mapi
+              (fun i arg ->
+                encode_arg loc arg (make_ident_expr ("v" ^ string_of_int i)))
+              args
+          in
+          Exp.construct lid_json_array (Some (Exp.array (json_expr :: arg_exprs)))
+      in
+      Exp.case (Pat.mk (Ppat_variant (name, lhs_vars))) rhs
   | Rinherit arg ->
       fail arg.ptyp_loc "This syntax is not yet implemented by spice"
 
-let generate_decode_success_case num_args constructor_name =
-  {
-    pc_lhs =
-      Array.init num_args (fun i ->
-          mknoloc ("v" ^ string_of_int i) |> Pat.var |> fun p ->
-          [%pat? Ok [%p p]])
-      |> Array.to_list
-      |> tuple_or_singleton Pat.tuple;
-    pc_guard = None;
-    pc_rhs =
-      ( Array.init num_args (fun i -> make_ident_expr ("v" ^ string_of_int i))
-      |> Array.to_list
-      |> tuple_or_singleton Exp.tuple
-      |> fun v ->
-        Some v |> Exp.variant constructor_name |> fun e -> [%expr Ok [%e e]] );
-  }
-
-let generate_arg_decoder generator_settings args constructor_name =
+(* O(n) sequential nested argument decoder - replaces O(2^n) tuple pattern match *)
+let generate_arg_decoder args constructor_name =
   let num_args = List.length args in
-  args
-  (* has_type_offset because index 0 is the constructor *)
-  |> List.mapi (Decode_cases.generate_error_case ~has_type_offset:true num_args)
-  |> List.append [ generate_decode_success_case num_args constructor_name ]
-  |> Exp.match_
-       (args
-       |> List.map (Codecs.generate_codecs generator_settings)
-       |> List.mapi (fun i (_, decoder) ->
-              Exp.apply (Option.get decoder)
-                [
-                  ( Asttypes.Nolabel,
-                    (* +1 because index 0 is the constructor *)
-                    let idx =
-                      Pconst_integer (string_of_int (i + 1), None)
-                      |> Exp.constant
-                    in
-                    [%expr Array.getUnsafe json_arr [%e idx]] );
-                ])
-       |> tuple_or_singleton Exp.tuple)
-
-let generate_decoder_case generator_settings { prf_desc } =
-  match prf_desc with
-  | Rtag ({ txt }, _, core_types) ->
-      let args = get_args_from_polyvars ~loc core_types in
-      let arg_len =
-        Pconst_integer (string_of_int (List.length args + 1), None)
-        |> Exp.constant
+  let ok_expr =
+    let vals =
+      List.init num_args (fun i -> make_ident_expr ("v" ^ string_of_int i))
+      |> tuple_or_singleton Exp.tuple
+    in
+    exp_ok (Exp.variant constructor_name (Some vals))
+  in
+  let indexed = List.mapi (fun i arg -> (i, arg)) args in
+  List.fold_right
+    (fun (i, arg) acc ->
+      let _, decoder = Codecs.generate_codecs Utils.decode_only arg in
+      let elem = apply2 exp_array_get_unsafe exp_json_arr (int_expr (i + 1)) in
+      let v_pat = Pat.var (mknoloc ("v" ^ string_of_int i)) in
+      let err_rhs =
+        exp_error
+          (Exp.record
+             [ (lid_path, concat_expr (index_const (i + 1)) exp_e_path) ]
+             (Some exp_e))
       in
+      Exp.match_
+        (apply1 (Option.get decoder) elem)
+        [ Exp.case pat_error_e err_rhs; Exp.case (pat_ok v_pat) acc ])
+    indexed ok_expr
+
+let generate_decoder_case = function
+  | Rtag ({ txt; loc }, _, _, core_types) ->
+      let args = get_args_from_polyvars ~loc core_types in
+      let arg_len = int_expr (List.length args + 1) in
       let decoded =
         match args with
-        | [] ->
-            let resultant_exp = Exp.variant txt None in
-            [%expr Ok [%e resultant_exp]]
-        | _ -> generate_arg_decoder generator_settings args txt
+        | [] -> exp_ok (Exp.variant txt None)
+        | _ -> generate_arg_decoder args txt
       in
-
-      {
-        pc_lhs =
-          ( Pconst_string (txt, Location.none, None) |> Pat.constant |> fun v ->
-            Some ([], v) |> Pat.construct (lid "JSON.String") );
-        pc_guard = None;
-        pc_rhs =
-          [%expr
-            if Array.length json_arr != [%e arg_len] then
-              Spice.error
-                "Invalid number of arguments to polyvariant constructor" v
-            else [%e decoded]];
-      }
+      let cond =
+        apply2 exp_phys_neq (apply1 exp_array_length exp_json_arr) arg_len
+      in
+      let rhs =
+        Exp.ifthenelse cond
+          (spice_error_expr
+             (str_expr "Invalid number of arguments to polyvariant constructor")
+             exp_v)
+          (Some decoded)
+      in
+      Exp.case
+        (Pat.construct lid_json_string
+           (Some (Pat.constant (Pconst_string (txt, None)))))
+        rhs
   | Rinherit core_type ->
       fail core_type.ptyp_loc "This syntax is not yet implemented by spice"
 
-let generate_decoder_case_attr ~is_string generator_settings row =
-  let { alias; row_field = { prf_desc } } = row in
-  match prf_desc with
-  | Rtag ({ txt }, _, core_types) -> (
-      let args = get_args_from_polyvars ~loc core_types in
+let generate_decoder_case_attr ~is_string { alias; row_field; _ } =
+  match row_field with
+  | Rtag ({ txt; loc }, _, _, core_types) -> (
       let const =
         if is_string then get_string_from_expression alias
         else get_float_from_expression alias
       in
-      let decoded =
-        match args with
-        | [] ->
-            let resultant_exp = Exp.variant txt None in
-            [%expr Ok [%e resultant_exp]]
-        | _ -> generate_arg_decoder generator_settings args txt
-      in
-
-      match const with
-      | Some const ->
-          let if' =
-            Exp.apply (make_ident_expr "=")
-              [
-                (Asttypes.Nolabel, Exp.constant const);
-                (Asttypes.Nolabel, [%expr str_or_num]);
-              ]
-          in
-          let then' = [%expr [%e decoded]] in
-
-          Some (if', then')
-      | None -> None)
+      match (const, get_args_from_polyvars ~loc core_types) with
+      | None, _ -> None
+      | Some const, [] -> Some (Exp.case (Pat.constant const) (exp_ok (Exp.variant txt None)))
+      | Some _, _ :: _ ->
+          (* The @spice.as encoding drops the payload, so there is nothing to
+             decode it from. *)
+          fail loc "@spice.as cannot decode a constructor with arguments")
   | Rinherit core_type ->
       fail core_type.ptyp_loc "This syntax is not yet implemented by spice"
 
-let generate_unboxed_decode generator_settings { prf_desc } =
-  match prf_desc with
-  | Rtag ({ txt; loc }, _, args) -> (
-      match args with
-      | [ a ] -> (
-          let _, d = Codecs.generate_codecs generator_settings a in
-          match d with
-          | Some d ->
-              let constructor = Exp.construct (lid txt) (Some [%expr v]) in
+let generate_unboxed_decode = function
+  | Rtag ({ txt; _ }, _, _, [ a ]) -> (
+      let _, d = Codecs.generate_codecs Utils.decode_only a in
+      match d with
+      | Some d ->
+          let constructor = Exp.construct (lid txt) (Some exp_v) in
+          let body =
+            Exp.match_ (apply1 d exp_v)
+              [
+                Exp.case (pat_ok pat_v) (exp_ok constructor);
+                Exp.case pat_err_alias exp_err;
+              ]
+          in
+          Some (Utils.expr_func ~arity:1 (Exp.fun_ Nolabel None pat_v body))
+      | None -> None)
+  | Rtag ({ loc; _ }, _, _, _) -> fail loc "Expected exactly one type argument"
+  | Rinherit core_type ->
+      fail core_type.ptyp_loc "This syntax is not yet implemented by spice"
 
-              Some
-                (Utils.expr_func ~arity:1
-                   [%expr
-                     fun v -> Result.map ([%e d] v) (fun v -> [%e constructor])])
-          | None -> None)
-      | _ -> fail loc "Expected exactly one type argument")
-  | Rinherit coreType ->
-      fail coreType.ptyp_loc "This syntax is not yet implemented by spice"
+let parse_decl row_field =
+  match row_field with
+  | Rtag ({ txt; loc }, attributes, _, _) ->
+      let alias, has_attr_as =
+        match get_attribute_by_name attributes "spice.as" with
+        | Ok (Some attribute) -> (get_expression_from_payload attribute, true)
+        | Ok None -> (str_expr ~delim:"*j" txt, false)
+        | Error s -> fail loc s
+      in
+      { name = txt; alias; has_attr_as; row_field }
+  | Rinherit core_type ->
+      fail core_type.ptyp_loc "This syntax is not yet implemented by spice"
 
-let parse_decl ({ prf_desc; prf_loc; prf_attributes } as row_field) =
-  let txt =
-    match prf_desc with
-    | Rtag ({ txt }, _, _) -> txt
-    | _ -> failwith "cannot get polymorphic variant constructor"
-  in
-
-  let alias, has_attr_as =
-    match get_attribute_by_name prf_attributes "spice.as" with
-    | Ok (Some attribute) -> (get_expression_from_payload attribute, true)
-    | Ok None ->
-        (Exp.constant (Pconst_string (txt, Location.none, Some "*j")), false)
-    | Error s -> (fail prf_loc s, false)
-  in
-
-  { name = txt; alias; has_attr_as; row_field }
-
-let generate_codecs ({ do_encode; do_decode } as generator_settings) row_fields
-    unboxed =
+let generate_codecs { do_encode; do_decode } row_fields unboxed =
   let parsed_fields = List.map parse_decl row_fields in
-  let count_has_attr =
-    parsed_fields |> List.filter (fun v -> v.has_attr_as) |> List.length
-  in
   let has_attr_as =
-    if count_has_attr > 0 then
-      if count_has_attr = List.length parsed_fields then true
-      else failwith "Partial @spice.as usage is not allowed"
-    else false
+    match List.partition (fun v -> v.has_attr_as) parsed_fields with
+    | [], _ -> false
+    | _, [] -> true
+    | _, { row_field = Rtag ({ loc; _ }, _, _, _); _ } :: _ ->
+        fail loc "Partial @spice.as usage is not allowed"
+    | _, { row_field = Rinherit { ptyp_loc; _ }; _ } :: _ ->
+        fail ptyp_loc "Partial @spice.as usage is not allowed"
   in
-
   let encoder =
     if do_encode then
       Some
-        (List.map
-           (generate_encoder_case generator_settings unboxed has_attr_as)
-           parsed_fields
-        |> Exp.match_ [%expr v]
-        |> Exp.fun_ Asttypes.Nolabel None [%pat? v]
-        |> Utils.expr_func ~arity:1)
+        (Utils.expr_func ~arity:1
+           (Exp.fun_ Nolabel None pat_v
+              (Exp.match_ exp_v
+                 (List.map
+                    (generate_encoder_case unboxed has_attr_as)
+                    parsed_fields))))
     else None
   in
-
   let decoder =
-    match not do_decode with
-    | true -> None
-    | false ->
-        if unboxed then
-          generate_unboxed_decode generator_settings (List.hd row_fields)
-        else if has_attr_as then
-          let rec make_ifthenelse cases =
-            match cases with
-            | [] -> [%expr Spice.error "Not matched" v]
-            | hd :: tl ->
-                let if_, then_ = hd in
-                Exp.ifthenelse if_ then_ (Some (make_ifthenelse tl))
-          in
-
-          let decoder_switch =
-            parsed_fields
-            |> List.filter_map
-                 (generate_decoder_case_attr ~is_string:true generator_settings)
-            |> make_ifthenelse
-          in
-
-          let decoder_switch_num =
-            parsed_fields
-            |> List.filter_map
-                 (generate_decoder_case_attr ~is_string:false generator_settings)
-            |> make_ifthenelse
-          in
-
-          Some
-            (Utils.expr_func ~arity:1
-               [%expr
-                 fun v ->
-                   match (v : JSON.t) with
-                   | JSON.String str_or_num -> [%e decoder_switch]
-                   | JSON.Number str_or_num -> [%e decoder_switch_num]
-                   | _ -> Spice.error "Not a JSONString" v])
-        else
-          let decoder_default_case =
-            {
-              pc_lhs = [%pat? _];
-              pc_guard = None;
-              pc_rhs =
-                [%expr
-                  Spice.error "Invalid polymorphic variant constructor"
-                    (Array.getUnsafe json_arr 0)];
-            }
-          in
-
-          let decoder_switch =
-            row_fields |> List.map (generate_decoder_case generator_settings)
-            |> fun l ->
-            l @ [ decoder_default_case ]
-            |> Exp.match_ [%expr Array.getUnsafe json_arr 0]
-          in
-
-          Some
-            (Utils.expr_func ~arity:1
-               [%expr
-                 fun v ->
-                   match (v : JSON.t) with
-                   | JSON.Array [||] ->
-                       Spice.error "Expected polyvariant, found empty array" v
-                   | JSON.Array json_arr -> [%e decoder_switch]
-                   | _ -> Spice.error "Not a polyvariant" v])
+    if not do_decode then None
+    else if unboxed then generate_unboxed_decode (List.hd row_fields)
+    else if has_attr_as then (
+      check_duplicate_as_aliases (List.map (fun d -> d.alias) parsed_fields);
+      let not_matched = spice_error_expr (str_expr "Not matched") exp_v in
+      let make_switch cases =
+        match cases with
+        | [] -> not_matched
+        | _ -> Exp.match_ exp_str_or_num (cases @ [ Exp.case pat_any not_matched ])
+      in
+      let str_cases =
+        List.filter_map
+          (generate_decoder_case_attr ~is_string:true)
+          parsed_fields
+      in
+      let num_cases =
+        List.filter_map
+          (generate_decoder_case_attr ~is_string:false)
+          parsed_fields
+      in
+      let body =
+        Exp.match_
+          (Exp.constraint_ exp_v ctyp_json_t)
+          [
+            Exp.case
+              (Pat.construct lid_json_string (Some pat_str_or_num))
+              (make_switch str_cases);
+            Exp.case
+              (Pat.construct lid_json_number (Some pat_str_or_num))
+              (make_switch num_cases);
+            Exp.case pat_any (spice_error_expr (str_expr "Not a JSONString") exp_v);
+          ]
+      in
+      Some (Utils.expr_func ~arity:1 (Exp.fun_ Nolabel None pat_v body)))
+    else
+      let decoder_default_case =
+        Exp.case pat_any
+          (spice_error_expr
+             (str_expr "Invalid polymorphic variant constructor")
+             (apply2 exp_array_get_unsafe exp_json_arr (int_expr 0)))
+      in
+      let decoder_switch =
+        let cases = List.map generate_decoder_case row_fields in
+        Exp.match_
+          (apply2 exp_array_get_unsafe exp_json_arr (int_expr 0))
+          (cases @ [ decoder_default_case ])
+      in
+      let body =
+        Exp.match_
+          (Exp.constraint_ exp_v ctyp_json_t)
+          [
+            Exp.case
+              (Pat.construct lid_json_array (Some (Pat.array [])))
+              (spice_error_expr
+                 (str_expr "Expected polyvariant, found empty array")
+                 exp_v);
+            Exp.case
+              (Pat.construct lid_json_array (Some pat_json_arr))
+              decoder_switch;
+            Exp.case pat_any
+              (spice_error_expr (str_expr "Not a polyvariant") exp_v);
+          ]
+      in
+      Some (Utils.expr_func ~arity:1 (Exp.fun_ Nolabel None pat_v body))
   in
-
   (encoder, decoder)

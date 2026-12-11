@@ -13,18 +13,19 @@ function t_encode(v) {
 function t_decode(v) {
   switch (typeof v) {
     case "string" :
-      if ("하나" === v) {
-        return {
-          TAG: "Ok",
-          _0: "one"
-        };
-      } else if ("둘" === v) {
-        return {
-          TAG: "Ok",
-          _0: "two"
-        };
-      } else {
-        return Spice.error(undefined, "Not matched", v);
+      switch (v) {
+        case "둘" :
+          return {
+            TAG: "Ok",
+            _0: "two"
+          };
+        case "하나" :
+          return {
+            TAG: "Ok",
+            _0: "one"
+          };
+        default:
+          return Spice.error(undefined, "Not matched", v);
       }
     case "number" :
       return Spice.error(undefined, "Not matched", v);
@@ -87,18 +88,20 @@ function t2_decode(v) {
     case "string" :
       return Spice.error(undefined, "Not matched", v);
     case "number" :
-      if (1.0 === v) {
+      if (v !== 1.0) {
+        if (v !== 2.0) {
+          return Spice.error(undefined, "Not matched", v);
+        } else {
+          return {
+            TAG: "Ok",
+            _0: "two"
+          };
+        }
+      } else {
         return {
           TAG: "Ok",
           _0: "one"
         };
-      } else if (2.0 === v) {
-        return {
-          TAG: "Ok",
-          _0: "two"
-        };
-      } else {
-        return Spice.error(undefined, "Not matched", v);
       }
     default:
       return Spice.error(undefined, "Not a JSONString", v);
@@ -117,43 +120,239 @@ function withArgs_decode(v) {
     if (v.length !== 3) {
       return Spice.error(undefined, "Invalid number of arguments to polyvariant constructor", v);
     }
-    let match$1 = Spice.intFromJson(v[1]);
-    let match$2 = Spice.stringFromJson(v[2]);
-    if (match$1.TAG === "Ok") {
-      if (match$2.TAG === "Ok") {
+    let e = Spice.intFromJson(v[1]);
+    if (e.TAG === "Ok") {
+      let e$1 = Spice.stringFromJson(v[2]);
+      if (e$1.TAG === "Ok") {
         return {
           TAG: "Ok",
           _0: {
             NAME: "WithArgs",
             VAL: [
-              match$1._0,
-              match$2._0
+              e._0,
+              e$1._0
             ]
           }
         };
       }
-      let e = match$2._0;
+      let e$2 = e$1._0;
       return {
         TAG: "Error",
         _0: {
-          path: "[2]" + e.path,
-          message: e.message,
-          value: e.value
+          path: "[2]" + e$2.path,
+          message: e$2.message,
+          value: e$2.value
         }
       };
     }
-    let e$1 = match$1._0;
+    let e$3 = e._0;
     return {
       TAG: "Error",
       _0: {
-        path: "[1]" + e$1.path,
-        message: e$1.message,
-        value: e$1.value
+        path: "[1]" + e$3.path,
+        message: e$3.message,
+        value: e$3.value
       }
     };
   }
   return Spice.error(undefined, "Invalid polymorphic variant constructor", v[0]);
 }
+
+function t3_encode(encoder_a) {
+  return v => {
+    if (typeof v === "object") {
+      return [
+        "Some",
+        encoder_a(v.VAL)
+      ];
+    } else {
+      return ["None"];
+    }
+  };
+}
+
+function t3_decode(decoder_a) {
+  return v => {
+    if (!Array.isArray(v)) {
+      return Spice.error(undefined, "Not a polyvariant", v);
+    }
+    if (v.length === 0) {
+      return Spice.error(undefined, "Expected polyvariant, found empty array", v);
+    }
+    let match = v[0];
+    if (typeof match === "string") {
+      switch (match) {
+        case "None" :
+          if (v.length !== 1) {
+            return Spice.error(undefined, "Invalid number of arguments to polyvariant constructor", v);
+          } else {
+            return {
+              TAG: "Ok",
+              _0: "None"
+            };
+          }
+        case "Some" :
+          if (v.length !== 2) {
+            return Spice.error(undefined, "Invalid number of arguments to polyvariant constructor", v);
+          }
+          let e = decoder_a(v[1]);
+          if (e.TAG === "Ok") {
+            return {
+              TAG: "Ok",
+              _0: {
+                NAME: "Some",
+                VAL: e._0
+              }
+            };
+          }
+          let e$1 = e._0;
+          return {
+            TAG: "Error",
+            _0: {
+              path: "[1]" + e$1.path,
+              message: e$1.message,
+              value: e$1.value
+            }
+          };
+      }
+    }
+    return Spice.error(undefined, "Invalid polymorphic variant constructor", v[0]);
+  };
+}
+
+let t3_string_encode = t3_encode(Spice.stringToJson);
+
+let t3_string_decode = t3_decode(Spice.stringFromJson);
+
+function t4_encode(encoder_a, encoder_b) {
+  return v => {
+    let variant = v.NAME;
+    if (variant !== "Both") {
+      if (variant === "Left") {
+        return [
+          "Left",
+          encoder_a(v.VAL)
+        ];
+      } else {
+        return [
+          "Right",
+          encoder_b(v.VAL)
+        ];
+      }
+    }
+    let match = v.VAL;
+    return [
+      "Both",
+      encoder_a(match[0]),
+      encoder_b(match[1])
+    ];
+  };
+}
+
+function t4_decode(decoder_a, decoder_b) {
+  return v => {
+    if (!Array.isArray(v)) {
+      return Spice.error(undefined, "Not a polyvariant", v);
+    }
+    if (v.length === 0) {
+      return Spice.error(undefined, "Expected polyvariant, found empty array", v);
+    }
+    let match = v[0];
+    if (typeof match === "string") {
+      switch (match) {
+        case "Both" :
+          if (v.length !== 3) {
+            return Spice.error(undefined, "Invalid number of arguments to polyvariant constructor", v);
+          }
+          let e = decoder_a(v[1]);
+          if (e.TAG === "Ok") {
+            let e$1 = decoder_b(v[2]);
+            if (e$1.TAG === "Ok") {
+              return {
+                TAG: "Ok",
+                _0: {
+                  NAME: "Both",
+                  VAL: [
+                    e._0,
+                    e$1._0
+                  ]
+                }
+              };
+            }
+            let e$2 = e$1._0;
+            return {
+              TAG: "Error",
+              _0: {
+                path: "[2]" + e$2.path,
+                message: e$2.message,
+                value: e$2.value
+              }
+            };
+          }
+          let e$3 = e._0;
+          return {
+            TAG: "Error",
+            _0: {
+              path: "[1]" + e$3.path,
+              message: e$3.message,
+              value: e$3.value
+            }
+          };
+        case "Left" :
+          if (v.length !== 2) {
+            return Spice.error(undefined, "Invalid number of arguments to polyvariant constructor", v);
+          }
+          let e$4 = decoder_a(v[1]);
+          if (e$4.TAG === "Ok") {
+            return {
+              TAG: "Ok",
+              _0: {
+                NAME: "Left",
+                VAL: e$4._0
+              }
+            };
+          }
+          let e$5 = e$4._0;
+          return {
+            TAG: "Error",
+            _0: {
+              path: "[1]" + e$5.path,
+              message: e$5.message,
+              value: e$5.value
+            }
+          };
+        case "Right" :
+          if (v.length !== 2) {
+            return Spice.error(undefined, "Invalid number of arguments to polyvariant constructor", v);
+          }
+          let e$6 = decoder_b(v[1]);
+          if (e$6.TAG === "Ok") {
+            return {
+              TAG: "Ok",
+              _0: {
+                NAME: "Right",
+                VAL: e$6._0
+              }
+            };
+          }
+          let e$7 = e$6._0;
+          return {
+            TAG: "Error",
+            _0: {
+              path: "[1]" + e$7.path,
+              message: e$7.message,
+              value: e$7.value
+            }
+          };
+      }
+    }
+    return Spice.error(undefined, "Invalid polymorphic variant constructor", v[0]);
+  };
+}
+
+let t4_string_int_encode = t4_encode(Spice.stringToJson, Spice.intToJson);
+
+let t4_string_int_decode = t4_decode(Spice.stringFromJson, Spice.intFromJson);
 
 export {
   t_encode,
@@ -163,5 +362,13 @@ export {
   t2_encode,
   t2_decode,
   withArgs_decode,
+  t3_encode,
+  t3_decode,
+  t3_string_encode,
+  t3_string_decode,
+  t4_encode,
+  t4_decode,
+  t4_string_int_encode,
+  t4_string_int_decode,
 }
-/* No side effect */
+/* t3_string_encode Not a pure module */

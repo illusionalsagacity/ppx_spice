@@ -2,16 +2,20 @@
 
 import * as Dicts_test from "./spec/dicts_test.mjs";
 import * as Arrays_test from "./spec/arrays_test.mjs";
+import * as Tuples_test from "./spec/tuples_test.mjs";
 import * as Records_test from "./spec/records_test.mjs";
 import * as Results_test from "./spec/results_test.mjs";
 import * as Variants_test from "./spec/variants_test.mjs";
+import * as Edge_cases_test from "./spec/edge_cases_test.mjs";
+import * as Error_cases_test from "./spec/error_cases_test.mjs";
 import * as Polyvariants_test from "./spec/polyvariants_test.mjs";
+import * as Custom_codecs_test from "./spec/custom_codecs_test.mjs";
 import * as Encode_decode_test from "./spec/encode_decode_test.mjs";
 import * as Optional_field_records_test from "./spec/optional_field_records_test.mjs";
 
 let deepEqualWithBigInt = Records_test.deepEqualWithBigInt;
 
-let testEqual = Results_test.testEqual;
+let testEqual = Error_cases_test.testEqual;
 
 export {
   deepEqualWithBigInt,

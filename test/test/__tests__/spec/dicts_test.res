@@ -70,3 +70,23 @@ zoraBlock("Dict.t<string>", t => {
   t->testEqual("decode Dict.t", decoded, Ok(data))
 })
 
+zoraBlock("dict decode error cases", t => {
+  t->testEqual(
+    "string dict invalid value error path",
+    JSON.Object(dict{"ok": JSON.String("a"), "bad": JSON.Number(1.0)})->Dicts.stringDict_decode,
+    Error({path: ".bad", message: "Not a string", value: JSON.Number(1.0)}),
+  )
+  t->testEqual(
+    "int dict non-integer error path",
+    JSON.Object(dict{"ok": JSON.Number(1.0), "bad": JSON.Number(2.5)})->Dicts.intDict_decode,
+    Error({path: ".bad", message: "Not an integer", value: JSON.Number(2.5)}),
+  )
+  t->testEqual(
+    "inner dict nested error path",
+    JSON.Object(
+      dict{"first": JSON.Object(dict{"id": JSON.Number(1.0), "name": JSON.Boolean(false)})},
+    )->Dicts.innerDict_decode,
+    Error({path: ".first.name", message: "Not a string", value: JSON.Boolean(false)}),
+  )
+})
+

@@ -1,3 +1,5 @@
+open Ast_406
+
 val generate_codecs :
   Utils.generator_settings ->
   Parsetree.label_declaration list ->

@@ -205,6 +205,64 @@ Zora.test("single element array", t => {
   });
 });
 
+Zora.test("array decode error cases", t => {
+  testEqual(t, "string array invalid element error path", Arrays.stringArray_decode([
+    "ok",
+    2.0
+  ]), {
+    TAG: "Error",
+    _0: {
+      path: "[1]",
+      message: "Not a string",
+      value: 2.0
+    }
+  });
+  testEqual(t, "int array non-integer float error path", Arrays.intArray_decode([
+    1.0,
+    1.5
+  ]), {
+    TAG: "Error",
+    _0: {
+      path: "[1]",
+      message: "Not an integer",
+      value: 1.5
+    }
+  });
+  testEqual(t, "float array invalid element error path", Arrays.floatArray_decode([true]), {
+    TAG: "Error",
+    _0: {
+      path: "[0]",
+      message: "Not a number",
+      value: true
+    }
+  });
+  testEqual(t, "bool array invalid element error path", Arrays.boolArray_decode(["true"]), {
+    TAG: "Error",
+    _0: {
+      path: "[0]",
+      message: "Not a boolean",
+      value: "true"
+    }
+  });
+  testEqual(t, "record array nested error path", Arrays.recordArray_decode([
+    {
+      id: 1.0,
+      name: "ok"
+    },
+    {
+      id: 2.0,
+      name: 9.0
+    }
+  ]), {
+    TAG: "Error",
+    _0: {
+      path: "[1].name",
+      message: "Not a string",
+      value: 9.0
+    }
+  });
+});
+
 export {
   testEqual,
 }

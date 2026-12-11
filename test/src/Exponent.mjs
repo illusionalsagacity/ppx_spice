@@ -9,7 +9,7 @@ function t_encode(v) {
 function t_decode(v) {
   switch (typeof v) {
     case "string" :
-      if ("m³" === v) {
+      if (v === "m³") {
         return {
           TAG: "Ok",
           _0: "M3"
@@ -38,23 +38,24 @@ function t_encode$1(v) {
 function t_decode$1(v) {
   switch (typeof v) {
     case "string" :
-      if ("create" === v) {
-        return {
-          TAG: "Ok",
-          _0: "Create"
-        };
-      } else if ("update" === v) {
-        return {
-          TAG: "Ok",
-          _0: "Update"
-        };
-      } else if ("delete" === v) {
-        return {
-          TAG: "Ok",
-          _0: "Delete"
-        };
-      } else {
-        return Spice.error(undefined, "Not matched", v);
+      switch (v) {
+        case "create" :
+          return {
+            TAG: "Ok",
+            _0: "Create"
+          };
+        case "delete" :
+          return {
+            TAG: "Ok",
+            _0: "Delete"
+          };
+        case "update" :
+          return {
+            TAG: "Ok",
+            _0: "Update"
+          };
+        default:
+          return Spice.error(undefined, "Not matched", v);
       }
     case "number" :
       return Spice.error(undefined, "Not matched", v);

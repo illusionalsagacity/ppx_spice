@@ -156,20 +156,20 @@ function withArgs_decode(v) {
     if (v.length !== 3) {
       return Spice.error(undefined, "Invalid number of arguments to variant constructor", v);
     }
-    var match$1 = Spice.intFromJson(Belt_Array.getExn(v, 1));
-    var match$2 = Spice.stringFromJson(Belt_Array.getExn(v, 2));
-    if (match$1.TAG === "Ok") {
-      if (match$2.TAG === "Ok") {
+    var v0 = Spice.intFromJson(Belt_Array.getExn(v, 1));
+    if (v0.TAG === "Ok") {
+      var v1 = Spice.stringFromJson(Belt_Array.getExn(v, 2));
+      if (v1.TAG === "Ok") {
         return {
                 TAG: "Ok",
                 _0: {
                   TAG: "WithArgs",
-                  _0: match$1._0,
-                  _1: match$2._0
+                  _0: v0._0,
+                  _1: v1._0
                 }
               };
       }
-      var e = match$2._0;
+      var e = v1._0;
       return {
               TAG: "Error",
               _0: {
@@ -179,7 +179,7 @@ function withArgs_decode(v) {
               }
             };
     }
-    var e$1 = match$1._0;
+    var e$1 = v0._0;
     return {
             TAG: "Error",
             _0: {
@@ -302,20 +302,20 @@ function t6_decode(decoder_a, decoder_b) {
             if (v.length !== 3) {
               return Spice.error(undefined, "Invalid number of arguments to variant constructor", v);
             }
-            var match$1 = decoder_a(Belt_Array.getExn(v, 1));
-            var match$2 = decoder_b(Belt_Array.getExn(v, 2));
-            if (match$1.TAG === "Ok") {
-              if (match$2.TAG === "Ok") {
+            var v0 = decoder_a(Belt_Array.getExn(v, 1));
+            if (v0.TAG === "Ok") {
+              var v1 = decoder_b(Belt_Array.getExn(v, 2));
+              if (v1.TAG === "Ok") {
                 return {
                         TAG: "Ok",
                         _0: {
                           TAG: "Both",
-                          _0: match$1._0,
-                          _1: match$2._0
+                          _0: v0._0,
+                          _1: v1._0
                         }
                       };
               }
-              var e = match$2._0;
+              var e = v1._0;
               return {
                       TAG: "Error",
                       _0: {
@@ -325,7 +325,7 @@ function t6_decode(decoder_a, decoder_b) {
                       }
                     };
             }
-            var e$1 = match$1._0;
+            var e$1 = v0._0;
             return {
                     TAG: "Error",
                     _0: {
@@ -338,17 +338,17 @@ function t6_decode(decoder_a, decoder_b) {
             if (v.length !== 2) {
               return Spice.error(undefined, "Invalid number of arguments to variant constructor", v);
             }
-            var v0 = decoder_a(Belt_Array.getExn(v, 1));
-            if (v0.TAG === "Ok") {
+            var v0$1 = decoder_a(Belt_Array.getExn(v, 1));
+            if (v0$1.TAG === "Ok") {
               return {
                       TAG: "Ok",
                       _0: {
                         TAG: "Left",
-                        _0: v0._0
+                        _0: v0$1._0
                       }
                     };
             }
-            var e$2 = v0._0;
+            var e$2 = v0$1._0;
             return {
                     TAG: "Error",
                     _0: {
@@ -361,17 +361,17 @@ function t6_decode(decoder_a, decoder_b) {
             if (v.length !== 2) {
               return Spice.error(undefined, "Invalid number of arguments to variant constructor", v);
             }
-            var v0$1 = decoder_b(Belt_Array.getExn(v, 1));
-            if (v0$1.TAG === "Ok") {
+            var v0$2 = decoder_b(Belt_Array.getExn(v, 1));
+            if (v0$2.TAG === "Ok") {
               return {
                       TAG: "Ok",
                       _0: {
                         TAG: "Right",
-                        _0: v0$1._0
+                        _0: v0$2._0
                       }
                     };
             }
-            var e$3 = v0$1._0;
+            var e$3 = v0$2._0;
             return {
                     TAG: "Error",
                     _0: {

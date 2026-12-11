@@ -5,7 +5,9 @@ This document provides guidelines for AI coding agents working on the ppx_spice 
 ## Project Overview
 
 ppx_spice is a ReScript PPX that generates JSON (de)serializers. It is written in OCaml
-and uses ppxlib for AST manipulation. The PPX processes ReScript type definitions annotated
+with no dependencies beyond the standard library: it reads and writes ReScript's binary AST
+(the OCaml 4.06 Parsetree, magic `Caml1999M022` / `Caml1999N022`) directly, using the type
+definitions in `ast_406.ml`. The PPX processes ReScript type definitions annotated
 with `@spice` and generates corresponding `_encode` and `_decode` functions.
 
 This is the `rescript-11` branch: it targets ReScript 11 (uncurried mode only) and generates
@@ -78,17 +80,18 @@ pta './test/__tests__/spec/records_test.mjs' | tap-difflet
 ```
 ppx_spice/
 ├── src/ppx/                  # OCaml PPX implementation
-│   ├── ppx_spice.ml          # Entry point, registers transformation
+│   ├── ast_406.ml            # OCaml 4.06 Parsetree matching ReScript's binary AST
+│   ├── ast_helper.ml         # Minimal AST constructors (Exp, Pat, Typ, Str, Sig, ...)
+│   ├── ppx_spice.ml          # Structure/signature mapper, library entry point
 │   ├── codecs.ml             # Primitive type codec generation
 │   ├── records.ml            # Record encoder/decoder generation
 │   ├── variants.ml           # Variant type handling
 │   ├── polyvariants.ml       # Polymorphic variant handling
 │   ├── tuple.ml              # Tuple handling
-│   ├── decode_cases.ml       # Shared error cases for tuple/variant argument decoding
 │   ├── structure.ml          # Implementation (.ml) processing
 │   ├── signature.ml          # Interface (.mli) processing
 │   └── utils.ml              # Shared utilities
-├── src/bin/bin.ml            # Executable entry point
+├── src/bin/bin.ml            # Executable: reads/writes the binary AST, reports errors
 ├── test/src/                 # ReScript test source types
 └── test/test/__tests__/      # Test specifications
 ```
@@ -114,7 +117,8 @@ ppx_spice/
 #### Imports
 Always open modules in this order at the top of each file:
 ```ocaml
-open Ppxlib
+open Ast_406
+open Asttypes
 open Parsetree
 open Ast_helper
 open Utils  (* Local utilities last *)
@@ -143,9 +147,10 @@ type parsed_decl = {
 
 #### Error Handling
 - Use `Result` type for operations that can fail
-- Use `fail` function from `Utils` to raise location-aware errors:
+- Use `fail` function from `Utils` to raise location-aware errors (never `failwith`):
+  `bin.ml` only turns `Utils.Spice_error` into a located `ocaml.error` node
 ```ocaml
-let fail loc message = Location.raise_errorf ~loc "%s" message
+let fail loc message = raise (Spice_error (loc, message))
 
 (* Usage *)
 | Ptyp_any -> fail ptyp_loc "Can't generate codecs for `any` type"
@@ -164,7 +169,10 @@ match ptype_kind with
 ```
 
 #### PPX-Specific Patterns
-- Use ppxlib metaquot for AST construction: `[%expr ...]`, `[%pat? ...]`, `[%type: ...]`
+- Build AST nodes with the local `Ast_helper` modules and the prebuilt nodes in `Utils`
+  (there is no metaquot)
+- Variables bound by generated code must not collide with user field names (see `spice__dict`
+  in `records.ml`)
 - Always attach `res.arity` attribute for ReScript function compatibility
 - Use `Utils.expr_func ~arity:1` for single-argument functions
 
@@ -198,7 +206,6 @@ zoraBlock("descriptive test block name", t => {
 ### OCaml Dependencies (from opam)
 - `ocaml` >= 4.14.0, <= 4.14.2
 - `dune` >= 2.8
-- `ppxlib` = 0.28.0
 
 ### ReScript Dependencies (test only)
 - `rescript` 11.x (CI tests 11.0.1 and 11.1.4)
@@ -221,10 +228,11 @@ match get_attribute_by_name attributes "spice.key" with
 ```
 
 ### Codec Generation Flow
-1. `ppx_spice.ml` registers the transformation
+1. `bin.ml` reads the binary AST and runs the `ppx_spice.ml` mapper (files without a
+   `@spice` attribute are copied through untouched)
 2. `structure.ml` / `signature.ml` process type declarations
 3. `codecs.ml` handles primitive types
-4. `records.ml`, `variants.ml`, `polyvariants.ml` handle complex types
+4. `records.ml`, `variants.ml`, `polyvariants.ml`, `tuple.ml` handle complex types
 5. Generated AST is returned to the compiler
 
 ## CI/CD

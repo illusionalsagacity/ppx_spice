@@ -63,6 +63,7 @@ jobs:
               opam exec -- dune build --profile static
               cp _build/default/bin/bin.exe ppx-linux-${{ matrix.arch }}.exe
               chmod 755 ppx-linux-${{ matrix.arch }}.exe
+              strip ppx-linux-${{ matrix.arch }}.exe
             '
 
       - name: Verify binary architecture
@@ -87,12 +88,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macos-15 runners are Apple Silicon; Intel needs the explicit -intel label.
+          # Intel needs the explicit -intel label; Apple Silicon uses macos-26.
           - arch: x64
             runner: macos-15-intel
             file_arch: x86_64
           - arch: arm64
-            runner: macos-15
+            runner: macos-26
             file_arch: arm64
 
     steps:
@@ -102,19 +103,30 @@ jobs:
           ref: ${{ env.TARGET_REF }}
           persist-credentials: false
 
-      - name: Use OCaml ${{ env.OCAML_COMPILER }}
-        uses: ocaml/setup-ocaml@v3
-        with:
-          ocaml-compiler: ${{ env.OCAML_COMPILER }}
+      - name: Install opam
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install opam
 
-      - name: Install deps
-        run: opam install . --deps-only --with-test
+      - name: Cache opam switch
+        id: opam-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.opam
+          key: opam-${{ matrix.runner }}-${{ matrix.arch }}-${{ env.OCAML_COMPILER }}-${{ hashFiles('src/ppx_spice.opam') }}
+
+      - name: Set up OCaml ${{ env.OCAML_COMPILER }} and install deps
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        run: |
+          opam init -a --disable-sandboxing --compiler=${{ env.OCAML_COMPILER }}
+          opam install . --deps-only -y
 
       - name: Build
-        run: opam exec -- dune build
+        run: opam exec -- dune build --release
 
       - name: Copy built PPX file
-        run: cp ./_build/default/bin/bin.exe ppx-osx-${{ matrix.arch }}.exe
+        run: |
+          cp ./_build/default/bin/bin.exe ppx-osx-${{ matrix.arch }}.exe
+          chmod 755 ppx-osx-${{ matrix.arch }}.exe
+          strip ppx-osx-${{ matrix.arch }}.exe
 
       - name: Verify binary architecture
         run: |
@@ -150,7 +162,7 @@ jobs:
         run: opam install . --deps-only --with-test
 
       - name: Build
-        run: opam exec -- dune build
+        run: opam exec -- dune build --release
 
       - name: Copy built PPX file
         run: cp ./_build/default/bin/bin.exe ppx-windows.exe

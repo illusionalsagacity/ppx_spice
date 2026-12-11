@@ -1,14 +1,14 @@
-open Ppxlib
-open Parsetree
+open Ast_406
+open Asttypes
 open Ast_helper
 open Utils
 
 let generate_encoder composite_encoders =
-  let arrExp =
+  let arr_exp =
     composite_encoders
     |> List.mapi (fun i e ->
-           let vExp = Exp.ident (lid ("v" ^ string_of_int i)) in
-           [%expr [%e e] [%e vExp] [@res.uapp]])
+           let v_exp = make_ident_expr ("v" ^ string_of_int i) in
+           apply1_uapp e v_exp)
     |> Exp.array
   in
   let deconstructor_pattern =
@@ -17,57 +17,55 @@ let generate_encoder composite_encoders =
     |> Pat.tuple
   in
   let return_exp =
-    Exp.constraint_ [%expr Js.Json.Array [%e arrExp]] Utils.ctyp_json_t
+    Exp.constraint_ (Exp.construct lid_js_json_array (Some arr_exp)) ctyp_json_t
   in
   Utils.expr_func ~arity:1
-    [%expr fun [%p deconstructor_pattern] -> [%e return_exp]]
+    (Exp.fun_ Nolabel None deconstructor_pattern return_exp)
 
-let generate_decode_success_case num_args =
-  {
-    pc_lhs =
-      Array.init num_args (fun i ->
-          mknoloc ("v" ^ string_of_int i) |> Pat.var |> fun p ->
-          [%pat? Ok [%p p]])
-      |> Array.to_list
-      |> tuple_or_singleton Pat.tuple;
-    pc_guard = None;
-    pc_rhs =
-      ( Array.init num_args (fun i -> make_ident_expr ("v" ^ string_of_int i))
-      |> Array.to_list |> Exp.tuple
-      |> fun e -> [%expr Ok [%e e]] );
-  }
-
+(* O(n) sequential nested decoder - avoids O(2^n) tuple pattern-match blowup
+   and short-circuits immediately on first element failure *)
 let generate_decode_switch composite_decoders =
-  let decode_expr =
-    composite_decoders
-    |> List.mapi (fun i d ->
-           let ident = make_ident_expr ("v" ^ string_of_int i) in
-           [%expr [%e d] [%e ident] [@res.uapp]])
-    |> Exp.tuple
+  let num_args = List.length composite_decoders in
+  let ok_expr =
+    let elems =
+      List.init num_args (fun i -> make_ident_expr ("r" ^ string_of_int i))
+    in
+    exp_ok (Exp.tuple elems)
   in
-  composite_decoders
-  |> List.mapi
-       (Decode_cases.generate_error_case (List.length composite_decoders))
-  |> List.append
-       [ generate_decode_success_case (List.length composite_decoders) ]
-  |> Exp.match_ decode_expr
+  let indexed = List.mapi (fun i d -> (i, d)) composite_decoders in
+  List.fold_right
+    (fun (i, d) acc ->
+      let v_ident = make_ident_expr ("v" ^ string_of_int i) in
+      let r_pat = Pat.var (mknoloc ("r" ^ string_of_int i)) in
+      let err_rhs =
+        exp_error
+          (Exp.record
+             [ (lid_path, concat_expr (index_const i) exp_e_path) ]
+             (Some exp_e))
+      in
+      Exp.match_ (apply1_uapp d v_ident)
+        [ Exp.case (pat_ok r_pat) acc; Exp.case pat_error_e err_rhs ])
+    indexed ok_expr
 
 let generate_decoder composite_decoders =
+  let json_pat = Pat.var (mknoloc "json") in
+  let json_exp = Exp.ident (mknoloc (Longident.Lident "json")) in
   let match_arr_pattern =
     composite_decoders
     |> List.mapi (fun i _ -> Pat.var (mknoloc ("v" ^ string_of_int i)))
     |> Pat.array
   in
-  let match_pattern = [%pat? Js.Json.Array [%p match_arr_pattern]] in
   let outer_switch =
     Exp.match_
-      (Exp.constraint_ [%expr json] Utils.ctyp_json_t)
+      (Exp.constraint_ json_exp ctyp_json_t)
       [
-        Exp.case match_pattern (generate_decode_switch composite_decoders);
         Exp.case
-          [%pat? Js.Json.Array _]
-          [%expr Spice.error "Incorrect cardinality" json [@res.uapp]];
-        Exp.case [%pat? _] [%expr Spice.error "Not a tuple" json [@res.uapp]];
+          (Pat.construct lid_js_json_array (Some match_arr_pattern))
+          (generate_decode_switch composite_decoders);
+        Exp.case
+          (Pat.construct lid_js_json_array (Some pat_any))
+          (spice_error_expr (str_expr "Incorrect cardinality") json_exp);
+        Exp.case pat_any (spice_error_expr (str_expr "Not a tuple") json_exp);
       ]
   in
-  Utils.expr_func ~arity:1 [%expr fun json -> [%e outer_switch]]
+  Utils.expr_func ~arity:1 (Exp.fun_ Nolabel None json_pat outer_switch)

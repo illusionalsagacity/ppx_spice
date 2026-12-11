@@ -44,21 +44,21 @@ function inTuple_decode(v) {
   }
   var v0 = v[0];
   var v1 = v[1];
-  var match = (function (extra) {
+  var r0 = (function (extra) {
         return Spice.optionFromJson(Spice.intFromJson, extra);
       })(v0);
-  var match$1 = Spice.stringFromJson(v1);
-  if (match.TAG === "Ok") {
-    if (match$1.TAG === "Ok") {
+  if (r0.TAG === "Ok") {
+    var r1 = Spice.stringFromJson(v1);
+    if (r1.TAG === "Ok") {
       return {
               TAG: "Ok",
               _0: [
-                match._0,
-                match$1._0
+                r0._0,
+                r1._0
               ]
             };
     }
-    var e = match$1._0;
+    var e = r1._0;
     return {
             TAG: "Error",
             _0: {
@@ -68,7 +68,7 @@ function inTuple_decode(v) {
             }
           };
   }
-  var e$1 = match._0;
+  var e$1 = r0._0;
   return {
           TAG: "Error",
           _0: {

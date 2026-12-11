@@ -1,4 +1,5 @@
-open Ppxlib
+open Ast_406
+open Asttypes
 open Parsetree
 open Ast_helper
 open Utils
@@ -7,22 +8,28 @@ type parsed_decl = {
   name : string;
   alias : expression;
   has_attr_as : bool;
-  constr_decl : Parsetree.constructor_declaration;
+  constr_decl : constructor_declaration;
 }
 
-let generate_encoder_case generator_settings unboxed has_attr_as
-    { name; alias = constructor_expr; constr_decl = { pcd_args; pcd_loc } } =
+let exp_json_arr = Exp.ident (mknoloc (Longident.Lident "json_arr"))
+let pat_json_arr = Pat.var (mknoloc "json_arr")
+let exp_str_or_num = Exp.ident (mknoloc (Longident.Lident "str_or_num"))
+let pat_str_or_num = Pat.var (mknoloc "str_or_num")
+
+let generate_encoder_case unboxed has_attr_as
+    { name; alias = constructor_expr; constr_decl = { pcd_args; pcd_loc; _ }; _ } =
   match pcd_args with
   | Pcstr_tuple args ->
       let json_expr =
         match constructor_expr with
-        | { pexp_desc = Pexp_constant const; pexp_loc } -> (
+        | { pexp_desc = Pexp_constant const; pexp_loc; _ } -> (
             match const with
-            | Pconst_string _ -> [%expr Js.Json.String [%e constructor_expr]]
-            | Pconst_float _ -> [%expr Js.Json.Number [%e constructor_expr]]
-            | Pconst_integer _ -> [%expr Js.Json.Number [%e constructor_expr]]
+            | Pconst_string _ ->
+                Exp.construct lid_js_json_string (Some constructor_expr)
+            | Pconst_float _ | Pconst_integer _ ->
+                Exp.construct lid_js_json_number (Some constructor_expr)
             | _ -> fail pexp_loc "cannot find a name??!")
-        | { pexp_loc } -> fail pexp_loc "cannot find a name???"
+        | { pexp_loc; _ } -> fail pexp_loc "cannot find a name???"
       in
       let lhs_vars =
         match args with
@@ -33,254 +40,210 @@ let generate_encoder_case generator_settings unboxed has_attr_as
             |> List.mapi (fun i _ ->
                    mkloc ("v" ^ string_of_int i) pcd_loc |> Pat.var)
             |> Pat.tuple
-            |> fun v -> Some v
+            |> Option.some
       in
-      let rhs_list =
-        args
-        |> List.map (Codecs.generate_codecs generator_settings)
-        |> List.map (fun (encoder, _) -> Option.get encoder)
-        |> List.mapi (fun i e ->
-               Exp.apply ~attrs:[ Utils.attr_uapp ] ~loc:pcd_loc e
-                 [ (Asttypes.Nolabel, make_ident_expr ("v" ^ string_of_int i)) ])
-        |> List.append [ json_expr ]
+      let rhs =
+        if unboxed then
+          match args with
+          | [ arg ] ->
+              let encoder, _ = Codecs.generate_codecs encode_only arg in
+              Exp.apply ~attrs:attrs_uapp ~loc:pcd_loc (Option.get encoder)
+                [ (Nolabel, make_ident_expr "v0") ]
+          | _ -> fail pcd_loc "Expected exactly one type argument"
+        else if has_attr_as then json_expr
+        else
+          let arg_exprs =
+            List.mapi
+              (fun i arg ->
+                let encoder, _ = Codecs.generate_codecs encode_only arg in
+                Exp.apply ~attrs:attrs_uapp ~loc:pcd_loc (Option.get encoder)
+                  [ (Nolabel, make_ident_expr ("v" ^ string_of_int i)) ])
+              args
+          in
+          Exp.construct lid_js_json_array
+            (Some (Exp.array (json_expr :: arg_exprs)))
       in
-
-      {
-        pc_lhs = Pat.construct (lid name) lhs_vars;
-        pc_guard = None;
-        pc_rhs =
-          (if unboxed then List.tl rhs_list |> List.hd
-           else if has_attr_as then json_expr
-           else [%expr Js.Json.Array [%e rhs_list |> Exp.array]]);
-      }
+      Exp.case (Pat.construct (lid name) lhs_vars) rhs
   | Pcstr_record _ -> fail pcd_loc "This syntax is not yet implemented by spice"
 
-let generate_decode_success_case num_args constructor_name =
-  {
-    pc_lhs =
-      Array.init num_args (fun i ->
-          mknoloc ("v" ^ string_of_int i) |> Pat.var |> fun p ->
-          [%pat? Ok [%p p]])
-      |> Array.to_list
-      |> tuple_or_singleton Pat.tuple;
-    pc_guard = None;
-    pc_rhs =
-      ( Array.init num_args (fun i -> make_ident_expr ("v" ^ string_of_int i))
-      |> Array.to_list
-      |> tuple_or_singleton Exp.tuple
-      |> fun v ->
-        Some v |> Exp.construct (lid constructor_name) |> fun e ->
-        [%expr Ok [%e e]] );
-  }
-
-let generate_arg_decoder generator_settings args constructor_name =
+(* O(n) sequential nested argument decoder - replaces O(2^n) tuple pattern match *)
+let generate_arg_decoder args constructor_name =
   let num_args = List.length args in
-  args
-  (* has_type_offset because index 0 is the constructor *)
-  |> List.mapi (Decode_cases.generate_error_case ~has_type_offset:true num_args)
-  |> List.append [ generate_decode_success_case num_args constructor_name ]
-  |> Exp.match_
-       (args
-       |> List.map (Codecs.generate_codecs generator_settings)
-       |> List.mapi (fun i (_, decoder) ->
-              Exp.apply ~attrs:[ Utils.attr_uapp ] (Option.get decoder)
-                [
-                  ( Asttypes.Nolabel,
-                    (* +1 because index 0 is the constructor *)
-                    let idx =
-                      Pconst_integer (string_of_int (i + 1), None)
-                      |> Exp.constant
-                    in
-                    [%expr Belt.Array.getExn json_arr [%e idx]] );
-                ])
-       |> tuple_or_singleton Exp.tuple)
+  let ok_expr =
+    let vals =
+      List.init num_args (fun i -> make_ident_expr ("v" ^ string_of_int i))
+      |> tuple_or_singleton Exp.tuple
+    in
+    exp_ok (Exp.construct (lid constructor_name) (Some vals))
+  in
+  let indexed = List.mapi (fun i arg -> (i, arg)) args in
+  List.fold_right
+    (fun (i, arg) acc ->
+      let _, decoder = Codecs.generate_codecs decode_only arg in
+      let elem = apply2 exp_belt_array_get_exn exp_json_arr (int_expr (i + 1)) in
+      let v_pat = Pat.var (mknoloc ("v" ^ string_of_int i)) in
+      let err_rhs =
+        exp_error
+          (Exp.record
+             [ (lid_path, concat_expr (index_const (i + 1)) exp_e_path) ]
+             (Some exp_e))
+      in
+      Exp.match_
+        (apply1_uapp (Option.get decoder) elem)
+        [ Exp.case (pat_ok v_pat) acc; Exp.case pat_error_e err_rhs ])
+    indexed ok_expr
 
-let generate_decoder_case generator_settings
-    { pcd_name = { txt = name }; pcd_args; pcd_loc } =
+let generate_decoder_case { pcd_name = { txt = name; _ }; pcd_args; pcd_loc; _ } =
   match pcd_args with
   | Pcstr_tuple args ->
-      let arg_len =
-        Pconst_integer (string_of_int (List.length args + 1), None)
-        |> Exp.constant
-      in
+      let arg_len = int_expr (List.length args + 1) in
       let decoded =
         match args with
-        | [] ->
-            let ident = lid name in
-            [%expr Ok [%e Exp.construct ident None]]
-        | _ -> generate_arg_decoder generator_settings args name
+        | [] -> exp_ok (Exp.construct (lid name) None)
+        | _ -> generate_arg_decoder args name
       in
-
-      {
-        pc_lhs =
-          ( Pconst_string (name, Location.none, None) |> Pat.constant |> fun v ->
-            Some v |> Pat.construct (lid "Js.Json.String") );
-        pc_guard = None;
-        pc_rhs =
-          [%expr
-            if (Js.Array.length json_arr [@res.uapp]) <> [%e arg_len] then
-              Spice.error "Invalid number of arguments to variant constructor" v
-              [@res.uapp]
-            else [%e decoded]];
-      }
+      let cond =
+        apply2 exp_neq (apply1_uapp exp_js_array_length exp_json_arr) arg_len
+      in
+      let rhs =
+        Exp.ifthenelse cond
+          (spice_error_expr
+             (str_expr "Invalid number of arguments to variant constructor")
+             exp_v)
+          (Some decoded)
+      in
+      Exp.case
+        (Pat.construct lid_js_json_string
+           (Some (Pat.constant (Pconst_string (name, None)))))
+        rhs
   | Pcstr_record _ -> fail pcd_loc "This syntax is not yet implemented by spice"
 
-let generate_decoder_case_attr ~is_string generator_settings
-    { name; alias; constr_decl = { pcd_args; pcd_loc } } =
+let generate_decoder_case_attr ~is_string
+    { name; alias; constr_decl = { pcd_args; pcd_loc; _ }; _ } =
   match pcd_args with
   | Pcstr_tuple args -> (
       let const =
         if is_string then get_string_from_expression alias
         else get_float_from_expression alias
       in
-      let decoded =
-        match args with
-        | [] ->
-            let ident = lid name in
-            [%expr Ok [%e Exp.construct ident None]]
-        | _ -> generate_arg_decoder generator_settings args name
-      in
-
-      match const with
-      | Some const ->
-          let if' =
-            Exp.apply (make_ident_expr "=")
-              [
-                (Asttypes.Nolabel, Exp.constant const);
-                (Asttypes.Nolabel, [%expr str_or_num]);
-              ]
-          in
-          let then' = [%expr [%e decoded]] in
-
-          Some (if', then')
-      | None -> None)
+      match (const, args) with
+      | None, _ -> None
+      | Some const, [] ->
+          let if_ = apply2 exp_eq (Exp.constant const) exp_str_or_num in
+          let then_ = exp_ok (Exp.construct (lid name) None) in
+          Some (if_, then_)
+      | Some _, _ :: _ ->
+          fail pcd_loc "@spice.as cannot decode a constructor with arguments")
   | Pcstr_record _ -> fail pcd_loc "This syntax is not yet implemented by spice"
 
-let generate_unboxed_decode generator_settings
-    { pcd_name = { txt = name }; pcd_args; pcd_loc } =
+let generate_unboxed_decode
+    { pcd_name = { txt = name; _ }; pcd_args; pcd_loc; _ } =
   match pcd_args with
-  | Pcstr_tuple args -> (
-      match args with
-      | [ a ] -> (
-          let _, d = Codecs.generate_codecs generator_settings a in
-          match d with
-          | Some d ->
-              let constructor = Exp.construct (lid name) (Some [%expr v]) in
-
-              Some
-                (Utils.expr_func ~arity:1
-                   [%expr
-                     fun v ->
-                       Belt.Result.map ([%e d] v) (fun v -> [%e constructor])])
-          | None -> None)
-      | _ -> fail pcd_loc "Expected exactly one type argument")
+  | Pcstr_tuple [ a ] -> (
+      let _, d = Codecs.generate_codecs decode_only a in
+      match d with
+      | Some d ->
+          let constructor = Exp.construct (lid name) (Some exp_v) in
+          let body =
+            apply2 exp_belt_result_map (apply1 d exp_v)
+              (Exp.fun_ Nolabel None pat_v constructor)
+          in
+          Some (Utils.expr_func ~arity:1 (Exp.fun_ Nolabel None pat_v body))
+      | None -> None)
+  | Pcstr_tuple _ -> fail pcd_loc "Expected exactly one type argument"
   | Pcstr_record _ -> fail pcd_loc "This syntax is not yet implemented by spice"
 
-let parse_decl _generator_settings
-    ({ pcd_name = { txt }; pcd_loc; pcd_attributes } as constr_decl) =
+let parse_decl
+    ({ pcd_name = { txt; _ }; pcd_loc; pcd_attributes; _ } as constr_decl) =
   let alias, has_attr_as =
     match get_attribute_by_name pcd_attributes "spice.as" with
     | Ok (Some attribute) -> (get_expression_from_payload attribute, true)
-    | Ok None -> (Exp.constant (Pconst_string (txt, Location.none, None)), false)
-    | Error s -> (fail pcd_loc s, false)
+    | Ok None -> (str_expr txt, false)
+    | Error s -> fail pcd_loc s
   in
-
   { name = txt; alias; has_attr_as; constr_decl }
 
-let generate_codecs ({ do_encode; do_decode } as generator_settings)
-    constr_decls unboxed =
-  let parsed_decls = List.map (parse_decl generator_settings) constr_decls in
-  let count_has_attr =
-    parsed_decls |> List.filter (fun v -> v.has_attr_as) |> List.length
-  in
+let generate_codecs { do_encode; do_decode } constr_decls unboxed =
+  let parsed_decls = List.map parse_decl constr_decls in
   let has_attr_as =
-    if count_has_attr > 0 then
-      if count_has_attr = List.length parsed_decls then true
-      else failwith "Partial @spice.as usage is not allowed"
-    else false
+    match List.partition (fun v -> v.has_attr_as) parsed_decls with
+    | [], _ -> false
+    | _, [] -> true
+    | _, { constr_decl = { pcd_loc; _ }; _ } :: _ ->
+        fail pcd_loc "Partial @spice.as usage is not allowed"
   in
-
   let encoder =
     if do_encode then
       let match_expr =
         parsed_decls
-        |> List.map
-             (generate_encoder_case generator_settings unboxed has_attr_as)
-        |> Exp.match_ [%expr v]
+        |> List.map (generate_encoder_case unboxed has_attr_as)
+        |> Exp.match_ exp_v
       in
       Some
-        (Exp.constraint_ match_expr Utils.ctyp_json_t
-        |> Exp.fun_ Asttypes.Nolabel None [%pat? v]
-        |> Utils.expr_func ~arity:1)
+        (Utils.expr_func ~arity:1
+           (Exp.fun_ Nolabel None pat_v (Exp.constraint_ match_expr ctyp_json_t)))
     else None
   in
-
   let decoder =
-    match not do_decode with
-    | true -> None
-    | false ->
-        if unboxed then
-          generate_unboxed_decode generator_settings (List.hd constr_decls)
-        else if has_attr_as then
-          let rec make_ifthenelse cases =
-            match cases with
-            | [] -> [%expr Spice.error "Not matched" v]
-            | hd :: tl ->
-                let if_, then_ = hd in
-                Exp.ifthenelse if_ then_ (Some (make_ifthenelse tl))
-          in
-
-          let decoder_switch =
-            List.filter_map
-              (generate_decoder_case_attr ~is_string:true generator_settings)
-              parsed_decls
-            |> make_ifthenelse
-          in
-
-          let decoder_switch_num =
-            List.filter_map
-              (generate_decoder_case_attr ~is_string:false generator_settings)
-              parsed_decls
-            |> make_ifthenelse
-          in
-
-          Some
-            (Utils.expr_func ~arity:1
-               [%expr
-                 fun v ->
-                   match (v : Js.Json.t) with
-                   | Js.Json.String str_or_num -> [%e decoder_switch]
-                   | Js.Json.Number str_or_num -> [%e decoder_switch_num]
-                   | _ -> Spice.error "Not a JSONString" v [@res.uapp]])
-        else
-          let decoder_default_case =
-            {
-              pc_lhs = [%pat? _];
-              pc_guard = None;
-              pc_rhs =
-                [%expr
-                  Spice.error "Invalid variant constructor"
-                    (Belt.Array.getExn json_arr 0) [@res.uapp]];
-            }
-          in
-
-          let decoder_switch =
-            constr_decls |> List.map (generate_decoder_case generator_settings)
-            |> fun l ->
-            l @ [ decoder_default_case ]
-            |> Exp.match_ [%expr Belt.Array.getExn json_arr 0 [@res.uapp]]
-          in
-
-          Some
-            (Utils.expr_func ~arity:1
-               [%expr
-                 fun v ->
-                   match (v : Js.Json.t) with
-                   | Js.Json.Array [||] ->
-                       Spice.error "Expected variant, found empty array" v
-                       [@res.uapp]
-                   | Js.Json.Array json_arr -> [%e decoder_switch]
-                   | _ -> Spice.error "Not a variant" v [@res.uapp]])
+    if not do_decode then None
+    else if unboxed then generate_unboxed_decode (List.hd constr_decls)
+    else if has_attr_as then
+      let rec make_ifthenelse = function
+        | [] -> spice_error_expr_plain (str_expr "Not matched") exp_v
+        | (if_, then_) :: tl ->
+            Exp.ifthenelse if_ then_ (Some (make_ifthenelse tl))
+      in
+      let decoder_switch =
+        List.filter_map (generate_decoder_case_attr ~is_string:true) parsed_decls
+        |> make_ifthenelse
+      in
+      let decoder_switch_num =
+        List.filter_map (generate_decoder_case_attr ~is_string:false)
+          parsed_decls
+        |> make_ifthenelse
+      in
+      let body =
+        Exp.match_
+          (Exp.constraint_ exp_v ctyp_json_t)
+          [
+            Exp.case
+              (Pat.construct lid_js_json_string (Some pat_str_or_num))
+              decoder_switch;
+            Exp.case
+              (Pat.construct lid_js_json_number (Some pat_str_or_num))
+              decoder_switch_num;
+            Exp.case pat_any (spice_error_expr (str_expr "Not a JSONString") exp_v);
+          ]
+      in
+      Some (Utils.expr_func ~arity:1 (Exp.fun_ Nolabel None pat_v body))
+    else
+      let decoder_default_case =
+        Exp.case pat_any
+          (spice_error_expr
+             (str_expr "Invalid variant constructor")
+             (apply2 exp_belt_array_get_exn exp_json_arr (int_expr 0)))
+      in
+      let decoder_switch =
+        let cases = List.map generate_decoder_case constr_decls in
+        Exp.match_
+          (apply2_uapp exp_belt_array_get_exn exp_json_arr (int_expr 0))
+          (cases @ [ decoder_default_case ])
+      in
+      let body =
+        Exp.match_
+          (Exp.constraint_ exp_v ctyp_json_t)
+          [
+            Exp.case
+              (Pat.construct lid_js_json_array (Some (Pat.array [])))
+              (spice_error_expr
+                 (str_expr "Expected variant, found empty array")
+                 exp_v);
+            Exp.case
+              (Pat.construct lid_js_json_array (Some pat_json_arr))
+              decoder_switch;
+            Exp.case pat_any (spice_error_expr (str_expr "Not a variant") exp_v);
+          ]
+      in
+      Some (Utils.expr_func ~arity:1 (Exp.fun_ Nolabel None pat_v body))
   in
-
   (encoder, decoder)

@@ -1,48 +1,30 @@
 #!/usr/bin/env sh
 
-# Get the directory of the script to work from.
-DIR=$(dirname "$0")
+# Pure POSIX dirname without spawning a subprocess
+case "$0" in
+    */*) DIR=${0%/*} ;;
+    *) DIR=. ;;
+esac
 
 if [ -f "$DIR/src/_build/default/bin/bin.exe" ]; then
-    # Use the dev build
-    "$DIR/src/_build/default/bin/bin.exe" "$@"
-    exit $?
+    exec "$DIR/src/_build/default/bin/bin.exe" "$@"
 fi
 
-OS=$(uname -s)
-ARCH=$(uname -m)
-
-case "$OS" in
-    Darwin)
-        case "$ARCH" in
-            x86_64|amd64)
-                "$DIR/ppx-osx-x64.exe" "$@"
-                ;;
-            arm64|aarch64)
-                "$DIR/ppx-osx-arm64.exe" "$@"
-                ;;
-            *)
-                echo "No release available for '$OS-$ARCH'"
-                exit 1
-                ;;
-        esac
+case "$(uname -sm)" in
+    "Darwin x86_64"|"Darwin amd64")
+        exec "$DIR/ppx-osx-x64.exe" "$@"
         ;;
-    Linux*)
-        case "$ARCH" in
-            x86_64|amd64)
-                "$DIR/ppx-linux-x64.exe" "$@"
-                ;;
-            arm64|aarch64)
-                "$DIR/ppx-linux-arm64.exe" "$@"
-                ;;
-            *)
-                echo "No release available for '$OS-$ARCH'"
-                exit 1
-                ;;
-        esac
+    "Darwin arm64"|"Darwin aarch64")
+        exec "$DIR/ppx-osx-arm64.exe" "$@"
+        ;;
+    "Linux x86_64"|"Linux amd64")
+        exec "$DIR/ppx-linux-x64.exe" "$@"
+        ;;
+    "Linux arm64"|"Linux aarch64")
+        exec "$DIR/ppx-linux-arm64.exe" "$@"
         ;;
     *)
-        echo "No release available for '$OS'"
+        echo "No release available for '$(uname -sm)'" >&2
         exit 1
         ;;
 esac

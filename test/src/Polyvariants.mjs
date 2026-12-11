@@ -144,22 +144,22 @@ function withArgs_decode(v) {
     if (tagged.length !== 3) {
       return Spice.error(undefined, "Invalid number of arguments to polyvariant constructor", v);
     }
-    var match$1 = Spice.intFromJson(Belt_Array.getExn(json_arr$1, 1));
-    var match$2 = Spice.stringFromJson(Belt_Array.getExn(json_arr$1, 2));
-    if (match$1.TAG === "Ok") {
-      if (match$2.TAG === "Ok") {
+    var v0 = Spice.intFromJson(Belt_Array.getExn(json_arr$1, 1));
+    if (v0.TAG === "Ok") {
+      var v1 = Spice.stringFromJson(Belt_Array.getExn(json_arr$1, 2));
+      if (v1.TAG === "Ok") {
         return {
                 TAG: "Ok",
                 _0: {
                   NAME: "WithArgs",
                   VAL: [
-                    match$1._0,
-                    match$2._0
+                    v0._0,
+                    v1._0
                   ]
                 }
               };
       }
-      var e = match$2._0;
+      var e = v1._0;
       return {
               TAG: "Error",
               _0: {
@@ -169,7 +169,7 @@ function withArgs_decode(v) {
               }
             };
     }
-    var e$1 = match$1._0;
+    var e$1 = v0._0;
     return {
             TAG: "Error",
             _0: {
@@ -302,22 +302,22 @@ function t4_decode(decoder_a, decoder_b) {
             if (tagged.length !== 3) {
               return Spice.error(undefined, "Invalid number of arguments to polyvariant constructor", v);
             }
-            var match$1 = decoder_a(Belt_Array.getExn(json_arr$1, 1));
-            var match$2 = decoder_b(Belt_Array.getExn(json_arr$1, 2));
-            if (match$1.TAG === "Ok") {
-              if (match$2.TAG === "Ok") {
+            var v0 = decoder_a(Belt_Array.getExn(json_arr$1, 1));
+            if (v0.TAG === "Ok") {
+              var v1 = decoder_b(Belt_Array.getExn(json_arr$1, 2));
+              if (v1.TAG === "Ok") {
                 return {
                         TAG: "Ok",
                         _0: {
                           NAME: "Both",
                           VAL: [
-                            match$1._0,
-                            match$2._0
+                            v0._0,
+                            v1._0
                           ]
                         }
                       };
               }
-              var e = match$2._0;
+              var e = v1._0;
               return {
                       TAG: "Error",
                       _0: {
@@ -327,7 +327,7 @@ function t4_decode(decoder_a, decoder_b) {
                       }
                     };
             }
-            var e$1 = match$1._0;
+            var e$1 = v0._0;
             return {
                     TAG: "Error",
                     _0: {
@@ -340,17 +340,17 @@ function t4_decode(decoder_a, decoder_b) {
             if (tagged.length !== 2) {
               return Spice.error(undefined, "Invalid number of arguments to polyvariant constructor", v);
             }
-            var v0 = decoder_a(Belt_Array.getExn(json_arr$1, 1));
-            if (v0.TAG === "Ok") {
+            var v0$1 = decoder_a(Belt_Array.getExn(json_arr$1, 1));
+            if (v0$1.TAG === "Ok") {
               return {
                       TAG: "Ok",
                       _0: {
                         NAME: "Left",
-                        VAL: v0._0
+                        VAL: v0$1._0
                       }
                     };
             }
-            var e$2 = v0._0;
+            var e$2 = v0$1._0;
             return {
                     TAG: "Error",
                     _0: {
@@ -363,17 +363,17 @@ function t4_decode(decoder_a, decoder_b) {
             if (tagged.length !== 2) {
               return Spice.error(undefined, "Invalid number of arguments to polyvariant constructor", v);
             }
-            var v0$1 = decoder_b(Belt_Array.getExn(json_arr$1, 1));
-            if (v0$1.TAG === "Ok") {
+            var v0$2 = decoder_b(Belt_Array.getExn(json_arr$1, 1));
+            if (v0$2.TAG === "Ok") {
               return {
                       TAG: "Ok",
                       _0: {
                         NAME: "Right",
-                        VAL: v0$1._0
+                        VAL: v0$2._0
                       }
                     };
             }
-            var e$3 = v0$1._0;
+            var e$3 = v0$2._0;
             return {
                     TAG: "Error",
                     _0: {

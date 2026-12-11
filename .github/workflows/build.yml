@@ -104,7 +104,12 @@ jobs:
           persist-credentials: false
 
       - name: Install opam
-        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install opam
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-${{ matrix.file_arch }}-macos" \
+            -o "$HOME/.local/bin/opam"
+          chmod 755 "$HOME/.local/bin/opam"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Cache opam switch
         id: opam-cache
@@ -116,8 +121,8 @@ jobs:
       - name: Set up OCaml ${{ env.OCAML_COMPILER }} and install deps
         if: steps.opam-cache.outputs.cache-hit != 'true'
         run: |
-          opam init -a --disable-sandboxing --compiler=${{ env.OCAML_COMPILER }}
-          opam install . --deps-only -y
+          opam init -a --disable-sandboxing --no-depexts --compiler=${{ env.OCAML_COMPILER }}
+          opam install . --deps-only --no-depexts -y
 
       - name: Build
         run: opam exec -- dune build --release

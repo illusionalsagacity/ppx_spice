@@ -1,6 +1,14 @@
 # CHANGELOG
 
-## 0.2.11 (unreleased)
+## 0.2.12
+
+- Drop `ppxlib` and rewrite the PPX directly against ReScript's OCaml 4.06 binary AST for faster compile times and much smaller prebuilt binaries (~800 KB vs ~13–15 MB on macOS/Linux)
+- Add two-tier fast path (raw byte pass-through for files without `@spice` attributes, physical-equality skip on unchanged ASTs) and shallow AST mapper
+- Replace exponential O(2^N) tuple/variant/polyvariant decoders with linear O(N) sequential nested matches
+- Report located compiler errors for partial `@spice.as` usage and `@spice.as` on constructors with payloads, and prevent `dict` binder collisions in record decoders
+- Optimize the `ppx` wrapper script to avoid subprocess overhead
+
+## 0.2.11
 
 A ReScript 11 line based on upstream 0.2.1, with later bug fixes ported. It does not include
 upstream 0.2.2's breaking change to option encoding: `None` still encodes as `null`.
